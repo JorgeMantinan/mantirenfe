@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import type { RutasResponse } from '@mantirenfe/shared-types';
 import { EsPublico } from '../common/es-publico.decorator';
 import { TrenesService } from './trenes.service';
 
@@ -62,6 +63,35 @@ export class TrenesController {
       throw new BadRequestException('Falta el parámetro tripId');
     }
     return this.trenesService.rutaTrip(tripId);
+  }
+
+  /**
+   * Varias rutas de golpe, para el mapa: pinta el recorrido de todos los
+   * trenes visibles con UNA petición por lote en vez de una por tren (con
+   * ~455 trenes en el feed se pasaría del límite de rate de `ruta`).
+   *
+   * `tripIds` va en CSV. Los límites (150 ids de 200 caracteres como mucho)
+   * acotan la URL por debajo del tope de cabeceras de Node (~16 KB).
+   */
+  @Get('rutas')
+  @EsPublico()
+  @Throttle({ default: { ttl: 10_000, limit: 30 } })
+  async rutas(@Query('tripIds') tripIds?: string): Promise<RutasResponse> {
+    const ids = [
+      ...new Set(
+        (tripIds ?? '')
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ].slice(0, 150);
+    if (ids.length === 0) {
+      throw new BadRequestException('Falta el parámetro tripIds');
+    }
+    if (ids.some((id) => id.length > 200)) {
+      throw new BadRequestException('tripId demasiado largo');
+    }
+    return { rutas: await this.trenesService.rutaTrips(ids) };
   }
 
   /**

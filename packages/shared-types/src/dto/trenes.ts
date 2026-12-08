@@ -121,6 +121,16 @@ export interface RutaTripResponse {
   puntos: PuntoRuta[];
 }
 
+/**
+ * Varias rutas de golpe (`GET /trenes/rutas`): el mapa la usa para dibujar el
+ * recorrido de todos los trenes visibles en una sola petición. Siempre hay una
+ * entrada por trip pedido (aunque venga sin puntos), para que el cliente
+ * distinga «este trip no tiene ruta» de «la petición ha fallado».
+ */
+export interface RutasResponse {
+  rutas: RutaTripResponse[];
+}
+
 export const criterioDisponibilidadSchema = z.object({
   origenNombre: z.string().min(2),
   destinoNombre: z.string().min(2),

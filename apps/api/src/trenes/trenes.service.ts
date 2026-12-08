@@ -12,6 +12,7 @@ import {
   PosicionTrenResponse,
   prefijoTripId,
   PuntualidadTrenResponse,
+  PuntoRuta,
   PuntoTraza,
   RutaTripResponse,
   TrenDisponibilidadResponse,
@@ -454,31 +455,49 @@ export class TrenesService {
    * Es el complemento de la traza registrada (que ahora es escasa) y de las
    * posiciones en vivo (que solo cubren lo que se ha visto mientras el mapa
    * estaba abierto): la ruta existe aunque el tren aún no se haya movido.
-   * Consulta barata: PK [tripId, orden] + join con Estacion; se pide solo al
-   * abrir el popup de un tren, igual que la traza.
+   * Consulta barata: PK [tripId, orden] + join con Estacion.
    */
   async rutaTrip(tripId: string): Promise<RutaTripResponse> {
+    const [ruta] = await this.rutaTrips([tripId]);
+    return ruta ?? { tripId, puntos: [] };
+  }
+
+  /**
+   * Varias rutas en una sola consulta (`tripId IN (...)`): el mapa la usa para
+   * dibujar el recorrido de TODOS los trenes visibles sin hacer una petición
+   * por tren (con ~80 trenes se pasaría del límite de rate del endpoint).
+   *
+   * Devuelve siempre una entrada por trip pedido, aunque esté vacía: así el
+   * cliente lo cachea como «sin ruta» y no vuelve a pedirlo, en vez de
+   * confundirlo con un fallo de red (que sí debe reintentarse).
+   */
+  async rutaTrips(tripIds: string[]): Promise<RutaTripResponse[]> {
     const prisma = getPrisma();
     const paradas = await prisma.paradaHorario.findMany({
-      where: { tripId },
-      orderBy: { orden: 'asc' },
+      where: { tripId: { in: tripIds } },
+      orderBy: [{ tripId: 'asc' }, { orden: 'asc' }],
       select: {
+        tripId: true,
         llegadaMin: true,
         salidaMin: true,
         estacion: { select: { nombre: true, latitud: true, longitud: true } },
       },
-      take: 100,
+      take: tripIds.length * 100,
     });
-    const puntos = paradas
-      .filter((p) => p.estacion.latitud != null && p.estacion.longitud != null)
-      .map((p) => ({
-        nombre: p.estacion.nombre,
-        latitud: p.estacion.latitud as number,
-        longitud: p.estacion.longitud as number,
-        llegadaMin: p.llegadaMin,
-        salidaMin: p.salidaMin,
-      }));
-    return { tripId, puntos };
+    const porTrip = new Map<string, PuntoRuta[]>();
+    for (const fila of paradas) {
+      if (fila.estacion.latitud == null || fila.estacion.longitud == null) continue;
+      const puntos = porTrip.get(fila.tripId) ?? [];
+      puntos.push({
+        nombre: fila.estacion.nombre,
+        latitud: fila.estacion.latitud as number,
+        longitud: fila.estacion.longitud as number,
+        llegadaMin: fila.llegadaMin,
+        salidaMin: fila.salidaMin,
+      });
+      porTrip.set(fila.tripId, puntos);
+    }
+    return tripIds.map((tripId) => ({ tripId, puntos: porTrip.get(tripId) ?? [] }));
   }
 
   /**

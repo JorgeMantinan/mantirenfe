@@ -20,8 +20,10 @@ import {
   horaGtfs,
   type EstacionResponse,
   type PosicionTrenResponse,
+  type PuntoRuta,
   type PuntoTraza,
   type RutaTripResponse,
+  type RutasResponse,
 } from '@mantirenfe/shared-types';
 
 /** leaflet/react-leaflet entran por import dinámico (fuera del chunk raíz). */
@@ -53,16 +55,22 @@ const CENTRO_ESPANIA: [number, number] = [40.2, -3.7];
 const ZOOM_ESTACION = 12;
 
 /**
- * Estilo de los marcadores: punto morado pequeño con halo blanco. El halo es
+ * Estilo de los marcadores: punto morado con halo blanco. El halo es
  * lo que hace que el punto se vea sobre el lienzo gris (tema claro) y sobre
  * el gris oscuro (tema oscuro).
+ *
+ * El radio era 4 px y se veía «enano» sobre el mapa: ahora es 7 (11 para la
+ * estación seleccionada, que así se distingue además por el tamaño), que
+ * además hace más fácil darle al tren en móvil.
  */
 const PATH_TREN: PathOptions = {
   color: '#ffffff',
-  weight: 1.5,
+  weight: 2,
   fillColor: '#75258c',
   fillOpacity: 1,
 };
+const RADIO_TREN = 7;
+const RADIO_ESTACION = 11;
 
 /**
  * Color de las trazas (la de la BD y la del navegador comparten tono para que
@@ -111,6 +119,76 @@ function segmentarPorHuecos(puntos: PuntoTraza[], maxMin = 30): PuntoTraza[][] {
   }
   if (actual.length > 0) segmentos.push(actual);
   return segmentos;
+}
+
+/**
+ * Margen (en grados ≈ 11 km) para dar por buena la posición de un tren como
+ * «en su ruta»: cubre lo que la vía se aparta de las rectas entre estaciones
+ * (curvas, cambios de vía) sin llegar a dibujar un rayo hacia otro sitio.
+ */
+const UMBRAL_TRAZA_RUTA_GRADOS = 0.1;
+
+/** Distancia² (en grados: basta para comparar) de un punto al segmento [a, b]. */
+function distancia2AlSegmento(
+  p: { latitud: number; longitud: number },
+  a: { latitud: number; longitud: number },
+  b: { latitud: number; longitud: number },
+): number {
+  const dx = b.latitud - a.latitud;
+  const dy = b.longitud - a.longitud;
+  const tramo2 = dx * dx + dy * dy;
+  if (tramo2 === 0) {
+    return (p.latitud - a.latitud) ** 2 + (p.longitud - a.longitud) ** 2;
+  }
+  // Proyección acotada al segmento: el parámetro t dice «a mitad de qué
+  // tramo» está el tren, que es justo lo que hay que cortar.
+  let t = ((p.latitud - a.latitud) * dx + (p.longitud - a.longitud) * dy) / tramo2;
+  t = Math.max(0, Math.min(1, t));
+  const px = a.latitud + t * dx - p.latitud;
+  const py = a.longitud + t * dy - p.longitud;
+  return px * px + py * py;
+}
+
+/**
+ * Recorrido hecho por un tren: los puntos de su ruta desde la estación de
+ * salida hasta su posición actual (incluida).
+ *
+ * Por qué hace falta: la traza de la BD casi no tiene puntos (se guarda
+ * poquísimas veces al día) y el recorrido visto en el navegador solo cubre lo
+ * que lleva abierta la pestaña, así que «Ver traza» no enseñaba nada y las
+ * líneas empezaban en el momento en que se cargó la web. La ruta GTFS es lo
+ * único que siempre dibuja «desde que el tren empezó a avanzar hasta aquí»
+ * sin cargar nada de la BD.
+ *
+ * - La posición se proyecta sobre los TRAMOS (no sobre los puntos): si no, un
+ *   tren a mitad de un tramo largo se colgaría del siguiente punto y la línea
+ *   se pasaría de su posición real.
+ * - Si queda muy lejos de su ruta (tripId caducado, tren moviéndose por otra
+ *   vía) se devuelve []: mejor nada que un rayo fantasma; el recorrido visto
+ *   en el navegador sigue siendo el respaldo.
+ */
+export function trazaDesdeRuta(
+  ruta: ReadonlyArray<Pick<PuntoRuta, 'latitud' | 'longitud'>>,
+  posicion: { latitud: number; longitud: number },
+): [number, number][] {
+  if (ruta.length < 2) return [];
+  let mejorTramo = 0;
+  let mejorDistancia2 = Infinity;
+  for (let i = 0; i < ruta.length - 1; i++) {
+    const a = ruta[i];
+    const b = ruta[i + 1];
+    if (!a || !b) continue;
+    const d2 = distancia2AlSegmento(posicion, a, b);
+    if (d2 < mejorDistancia2) {
+      mejorDistancia2 = d2;
+      mejorTramo = i;
+    }
+  }
+  if (Math.sqrt(mejorDistancia2) > UMBRAL_TRAZA_RUTA_GRADOS) return [];
+  return [
+    ...ruta.slice(0, mejorTramo + 1).map((p) => [p.latitud, p.longitud] as [number, number]),
+    [posicion.latitud, posicion.longitud],
+  ];
 }
 
 /* ------------------------------------------------------------------ */
@@ -252,10 +330,13 @@ interface PopupProps {
   cargandoTraza: boolean;
   trazaVisible: boolean;
   onAlternar: (vehiculo: string, tripId?: string | null) => void;
-  ruta: RutaTripResponse | null;
+  /** Puntos de la ruta del tren (vacío = el trip no tiene ruta en la BD). */
+  ruta: PuntoRuta[] | null;
   cargandoRuta: boolean;
   rutaVisible: boolean;
   onAlternarRuta: (tripId?: string | null) => void;
+  /** ¿Está activo el recorrido por defecto (el switch de arriba)? */
+  recorridoActivo: boolean;
 }
 
 /**
@@ -273,6 +354,7 @@ const PopupTren = memo(function PopupTren({
   cargandoRuta,
   rutaVisible,
   onAlternarRuta,
+  recorridoActivo,
 }: PopupProps) {
   const { t } = useTranslation();
   const indemnizacion = tren.retrasoSeg != null ? funcionIndemnizacion(tren.retrasoSeg) : null;
@@ -286,8 +368,8 @@ const PopupTren = memo(function PopupTren({
       (segmento) => segmento.length >= 2,
     );
   const visible = trazaEste !== null && trazaVisible;
-  const rutaEste = tren.tripId && ruta?.tripId === tren.tripId ? ruta : null;
-  const rutaDisponible = rutaEste !== null && rutaEste.puntos.length >= 2;
+  const rutaEste = tren.tripId && ruta ? ruta : null;
+  const rutaDisponible = rutaEste !== null && rutaEste.length >= 2;
   const rutaVisibleAhora = rutaEste !== null && rutaVisible;
 
   return (
@@ -335,6 +417,13 @@ const PopupTren = memo(function PopupTren({
           <Button variant="outline" size="sm" onClick={() => onAlternar(tren.id, tren.tripId)}>
             {visible ? t('mapa.ocultarTraza') : t('mapa.verTraza')}
           </Button>
+        ) : rutaDisponible && recorridoActivo ? (
+          // Sin puntos en la BD se dibuja el recorrido previsto (ruta desde la
+          // estación de salida hasta aquí), que es lo que se busca al pulsar
+          // «Ver traza»: se avisa de que es así y no de que «no hay traza».
+          <span className="text-xs text-muted-foreground">{t('mapa.trazaSinGrabar')}</span>
+        ) : rutaDisponible ? (
+          <span className="text-xs text-muted-foreground">{t('mapa.sinTrazaGrabada')}</span>
         ) : (
           <span className="text-xs text-muted-foreground">{t('mapa.trazaNoDisponible')}</span>
         )}
@@ -416,12 +505,14 @@ export function PaginaMapa() {
   }, [resolvedTheme]);
 
   // Trazas con el mismo tono en los dos estilos: verde azulado sobre el gris
-  // claro y off-white sobre el gris oscuro (ver TRAZA_TEMA).
+  // claro y off-white sobre el gris oscuro (ver TRAZA_TEMA). Las dos van
+  // discontinuas: así se distinguen de la ruta completa (ámbar sólido) y de
+  // los puntos morados de los trenes.
   const trazas = useMemo(() => {
     const color = resolvedTheme === 'dark' ? TRAZA_TEMA.oscuro : TRAZA_TEMA.claro;
     return {
       bd: { color, weight: 3, opacity: 0.9, dashArray: '6 8' } as PathOptions,
-      navegador: { color, weight: 3, opacity: 0.85 } as PathOptions,
+      navegador: { color, weight: 3, opacity: 0.85, dashArray: '6 8' } as PathOptions,
     };
   }, [resolvedTheme]);
 
@@ -459,11 +550,14 @@ export function PaginaMapa() {
     };
   }, [entrada]);
 
-  // Ruta del tren (paradas del GTFS estático con coordenadas): se pide al
-  // abrir el popup, igual que la traza, y solo se dibuja si lo pide el usuario.
-  const [ruta, setRuta] = useState<RutaTripResponse | null>(null);
+  // Rutas del GTFS estático (paradas con coordenadas), cacheadas por tripId.
+  // Se piden en lote para todos los trenes visibles (efecto más abajo) y, si
+  // faltan, al abrir el popup: son la base del recorrido por defecto (la
+  // línea desde la estación de salida hasta el tren) y del botón «Ver ruta».
+  const [rutas, setRutas] = useState<Map<string, PuntoRuta[]>>(() => new Map());
   const [cargandoRuta, setCargandoRuta] = useState(false);
-  const [rutaVisible, setRutaVisible] = useState(false);
+  /** tripId cuya ruta COMPLETA está dibujada (botón «Ver ruta»). */
+  const [rutaVisible, setRutaVisible] = useState<string | null>(null);
 
   // Única petición de traza viva: si cambia el popup (u otra llega antes),
   // la anterior se aborta y su respuesta se descarta.
@@ -539,8 +633,8 @@ export function PaginaMapa() {
   const cargarRuta = useCallback(
     (tripId: string | null | undefined, mostrar: boolean) => {
       if (!tripId) return;
-      if (ruta?.tripId === tripId) {
-        if (mostrar) setRutaVisible(true);
+      if (rutas.has(tripId)) {
+        if (mostrar) setRutaVisible(tripId);
         return;
       }
       if (peticionRuta.current?.tripId === tripId) return; // ya está en vuelo
@@ -553,8 +647,8 @@ export function PaginaMapa() {
       })
         .then((datos) => {
           if (peticionRuta.current?.control !== control) return;
-          setRuta(datos);
-          setRutaVisible(mostrar);
+          setRutas((prev) => new Map(prev).set(tripId, datos.puntos));
+          if (mostrar) setRutaVisible(tripId);
         })
         .catch(() => {
           // popup efímero: no bloquear el mapa por un error de la ruta
@@ -566,18 +660,19 @@ export function PaginaMapa() {
           }
         });
     },
-    [ruta?.tripId],
+    [rutas],
   );
 
   const alternarRuta = useCallback(
     (tripId?: string | null) => {
-      if (ruta?.tripId === tripId && rutaVisible) {
-        setRutaVisible(false);
+      if (!tripId) return;
+      if (rutaVisible === tripId) {
+        setRutaVisible(null);
         return;
       }
       cargarRuta(tripId, true);
     },
-    [cargarRuta, ruta?.tripId, rutaVisible],
+    [cargarRuta, rutaVisible],
   );
 
   // La primera carga enseña el esqueleto; las siguientes son silenciosas.
@@ -630,6 +725,66 @@ export function PaginaMapa() {
     );
   }, [trenes, q]);
 
+  // Recorrido por defecto: se piden las rutas de TODOS los trenes visibles en
+  // lotes (una petición por lote, no una por tren: son ~455 en el feed). Solo
+  // se pide lo que falta; lo que la BD responda sin puntos queda cacheado como
+  // «sin ruta» y lo que falle vuelve al pool para reintentarlo en el refresco.
+  const rutasEnVuelo = useRef<Set<string>>(new Set());
+  const rutasSinRuta = useRef<Set<string>>(new Set());
+  const tripIdsVisibles = useMemo(() => {
+    const ids = new Set<string>();
+    for (const tren of visibles) if (tren.tripId) ids.add(tren.tripId);
+    return [...ids];
+  }, [visibles]);
+
+  useEffect(() => {
+    const faltan = tripIdsVisibles.filter(
+      (id) => !rutas.has(id) && !rutasEnVuelo.current.has(id) && !rutasSinRuta.current.has(id),
+    );
+    if (faltan.length === 0) return;
+    // Troceado por cantidad Y por longitud: con ids largos la URL no debe
+    // pasar del tope de cabeceras de Node (~16 KB).
+    const lotes: string[][] = [];
+    let lote: string[] = [];
+    let longitud = 0;
+    for (const id of faltan) {
+      if (lote.length >= 100 || longitud + id.length + 1 > 3000) {
+        lotes.push(lote);
+        lote = [];
+        longitud = 0;
+      }
+      lote.push(id);
+      longitud += id.length + 1;
+    }
+    if (lote.length > 0) lotes.push(lote);
+
+    for (const ids of lotes) {
+      for (const id of ids) rutasEnVuelo.current.add(id);
+      api<RutasResponse>(`/trenes/rutas?tripIds=${encodeURIComponent(ids.join(','))}`)
+        .then((datos) => {
+          const devueltos = new Set(datos.rutas.map((r) => r.tripId));
+          setRutas((prev) => {
+            const siguiente = new Map(prev);
+            for (const ruta of datos.rutas) siguiente.set(ruta.tripId, ruta.puntos);
+            return siguiente;
+          });
+          // Los que no vuelven (trip sin paradas en la BD) no se vuelven a
+          // pedir en esta sesión; un fallo de red, en cambio, sí se reintenta
+          // (más abajo los devolvemos al pool).
+          for (const id of ids) {
+            rutasEnVuelo.current.delete(id);
+            if (!devueltos.has(id)) rutasSinRuta.current.add(id);
+          }
+        })
+        .catch(() => {
+          for (const id of ids) rutasEnVuelo.current.delete(id);
+        });
+    }
+  }, [tripIdsVisibles, rutas]);
+
+  // Ruta completa pedida desde el popup («Ver ruta»), si sigue en el mapa.
+  const rutaCompleta = rutaVisible !== null ? (rutas.get(rutaVisible) ?? null) : null;
+
   return (
     <div className="space-y-4 animate-fade-in">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -675,11 +830,6 @@ export function PaginaMapa() {
               {t('mapa.recorrido')}
             </Label>
           </div>
-          {recorridos.size > 0 && (
-            <Button variant="ghost" size="sm" onClick={() => setRecorridos(new Map())}>
-              {t('mapa.recorridoBorrar')}
-            </Button>
-          )}
           <Button variant="outline" size="sm" onClick={() => refrescar(true)} disabled={cargando}>
             <RefreshCw className={cargando ? 'animate-spin' : ''} aria-hidden="true" />{' '}
             {t('mapa.actualizar')}
@@ -740,7 +890,7 @@ export function PaginaMapa() {
                 <leaflet.CircleMarker
                   key={tren.id}
                   center={[tren.latitud, tren.longitud]}
-                  radius={4}
+                  radius={RADIO_TREN}
                   pathOptions={PATH_TREN}
                   eventHandlers={{
                     // Al abrir el popup se precargan su traza y su ruta
@@ -757,10 +907,11 @@ export function PaginaMapa() {
                       cargandoTraza={cargandoTraza}
                       trazaVisible={trazaVisible}
                       onAlternar={alternarTraza}
-                      ruta={ruta}
+                      ruta={tren.tripId ? (rutas.get(tren.tripId) ?? null) : null}
                       cargandoRuta={cargandoRuta}
-                      rutaVisible={rutaVisible}
+                      rutaVisible={rutaVisible === tren.tripId}
                       onAlternarRuta={alternarRuta}
+                      recorridoActivo={mostrarRecorrido}
                     />
                   </leaflet.Popup>
                 </leaflet.CircleMarker>
@@ -768,7 +919,7 @@ export function PaginaMapa() {
               {entrada.nombre !== null && centroEstacion && (
                 <leaflet.CircleMarker
                   center={centroEstacion}
-                  radius={9}
+                  radius={RADIO_ESTACION}
                   pathOptions={PATH_ESTACION}
                 >
                   <leaflet.Popup>
@@ -776,10 +927,35 @@ export function PaginaMapa() {
                   </leaflet.Popup>
                 </leaflet.CircleMarker>
               )}
-              {/* Recorrido visto en el navegador: se acumula con cada refresco
-                  (30 s) y sobrevive a recargas de la pestaña. */}
+              {/* Ruta completa del tren (GTFS estático): solo si el usuario la
+                  pide desde el popup. Va debajo del recorrido para que la
+                  línea discontinua del trayecto hecho se lea por encima. */}
+              {rutaCompleta &&
+                rutaCompleta.length > 1 &&
+                visibles.some((v) => v.tripId === rutaVisible) && (
+                  <leaflet.Polyline
+                    positions={rutaCompleta.map((p) => [p.latitud, p.longitud] as [number, number])}
+                    pathOptions={PATH_RUTA}
+                  />
+                )}
+              {/* Recorrido hecho por cada tren: de la estación de salida hasta
+                  su posición actual (línea discontinua), que es lo que se
+                  espera de «Ver traza». Sin ruta en la BD se usa el visto en
+                  el navegador mientras el mapa ha estado abierto (se acumula
+                  con cada refresco y sobrevive a recargas de la pestaña). */}
               {mostrarRecorrido &&
                 visibles.map((tren) => {
+                  const rutaTren = tren.tripId ? (rutas.get(tren.tripId) ?? null) : null;
+                  const calculado = rutaTren ? trazaDesdeRuta(rutaTren, tren) : [];
+                  if (calculado.length >= 2) {
+                    return (
+                      <leaflet.Polyline
+                        key={`recorrido-${tren.id}`}
+                        positions={calculado}
+                        pathOptions={trazas.navegador}
+                      />
+                    );
+                  }
                   const puntos = recorridos.get(tren.id)?.puntos;
                   if (!puntos) return null;
                   // Cortado por huecos: si el tren estuvo fuera del feed más
@@ -787,24 +963,13 @@ export function PaginaMapa() {
                   return segmentarPorHuecos(puntos, HUECO_RECORRIDO_MIN).map((segmento) =>
                     segmento.length > 1 ? (
                       <leaflet.Polyline
-                        key={`recorrido-${tren.id}-${segmento[0]?.en}`}
+                        key={`visto-${tren.id}-${segmento[0]?.en}`}
                         positions={segmento.map((p) => [p.latitud, p.longitud] as [number, number])}
                         pathOptions={trazas.navegador}
                       />
                     ) : null,
                   );
                 })}
-              {/* Ruta del tren (GTFS estático): se pide al abrir el popup y
-                  solo se pinta si el usuario lo pide. */}
-              {rutaVisible &&
-                ruta &&
-                ruta.puntos.length > 1 &&
-                visibles.some((v) => v.tripId === ruta.tripId) && (
-                  <leaflet.Polyline
-                    positions={ruta.puntos.map((p) => [p.latitud, p.longitud] as [number, number])}
-                    pathOptions={PATH_RUTA}
-                  />
-                )}
               {trazaVisible &&
                 traza &&
                 visibles.some((v) => v.id === traza.vehiculo) &&

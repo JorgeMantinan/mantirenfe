@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PosicionTrenResponse, PuntoTraza } from '@mantirenfe/shared-types';
-import { incorporarPuntos } from './page';
+import { incorporarPuntos, trazaDesdeRuta } from './page';
 
 function posicion(
   id: string,
@@ -125,5 +125,61 @@ describe('incorporarPuntos (recorrido visto en el mapa)', () => {
       [40.4, -3.7],
       [40.41, -3.71],
     ]);
+  });
+});
+
+/**
+ * Recorrido por defecto del mapa: la traza de la BD casi no tiene puntos y el
+ * recorrido visto en el navegador empieza cuando se carga la web, así que lo
+ * que se dibuja (y lo que promete «Ver traza») es la ruta desde la estación
+ * de salida hasta la posición actual del tren.
+ */
+describe('trazaDesdeRuta (recorrido desde la estación de salida)', () => {
+  const ruta = [
+    { latitud: 40.0, longitud: -3.0 },
+    { latitud: 40.1, longitud: -3.0 },
+    { latitud: 40.2, longitud: -3.0 },
+  ];
+
+  it('dibuja desde la estación de salida hasta la posición actual', () => {
+    expect(trazaDesdeRuta(ruta, { latitud: 40.05, longitud: -3.0 })).toEqual([
+      [40.0, -3.0],
+      [40.05, -3.0],
+    ]);
+  });
+
+  it('corta en el tramo en el que está: no se cuelga de una parada futura', () => {
+    const traza = trazaDesdeRuta(ruta, { latitud: 40.15, longitud: -3.0 });
+
+    expect(traza).toEqual([
+      [40.0, -3.0],
+      [40.1, -3.0],
+      [40.15, -3.0],
+    ]);
+    // La parada de 40.2 está por delante del tren: no puede aparecer
+    expect(traza.some(([lat]) => lat === 40.2)).toBe(false);
+  });
+
+  it('un tren al final del trayecto lleva todas las paradas', () => {
+    const traza = trazaDesdeRuta(ruta, { latitud: 40.2, longitud: -3.0 });
+
+    expect(traza).toEqual([
+      [40.0, -3.0],
+      [40.1, -3.0],
+      [40.2, -3.0],
+    ]);
+  });
+
+  it('si está muy lejos de su ruta no dibuja nada (no inventa rayos)', () => {
+    // TripId caducado o tren moviéndose por otra vía: mejor dejar paso al
+    // recorrido visto en el navegador que trazar una línea fantasma.
+    expect(trazaDesdeRuta(ruta, { latitud: 43.5, longitud: -8.5 })).toEqual([]);
+  });
+
+  it('sin paradas suficientes no hay línea que dibujar', () => {
+    expect(trazaDesdeRuta([], { latitud: 40.0, longitud: -3.0 })).toEqual([]);
+    expect(
+      trazaDesdeRuta([{ latitud: 40.0, longitud: -3.0 }], { latitud: 40.0, longitud: -3.0 }),
+    ).toEqual([]);
   });
 });
