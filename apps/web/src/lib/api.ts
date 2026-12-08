@@ -190,6 +190,12 @@ export async function api<T>(
     '/trenes/estacion',
     '/trenes/disponibilidad',
     '/trenes/posiciones',
+    // Rutas de los trenes para el mapa («Ver ruta» + el recorrido por
+    // defecto): el endpoint ya es público en el servidor; sin esto, un
+    // visitante sin sesión recibía un 401 del propio navegador y el mapa no
+    // dibujaba nada.
+    '/trenes/ruta',
+    '/trenes/rutas',
     '/health',
   ];
   const esPublica = rutasPublicas.some((r) => ruta.startsWith(r));
