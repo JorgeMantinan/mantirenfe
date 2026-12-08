@@ -278,9 +278,13 @@ const ZIP_OUIGO = zipGtfs({
 
 // Feed de pruebas para el filtro y la limpieza de ParadaHorario:
 // - T1-2026-09-29: en trips.txt Y con servicio activo → paradas + HorarioTren.
-// - T2-VENCIDO: en trips.txt pero su service_id no está en calendar → sus
-//   paradas se insertan y después la limpieza las retira como huérfanas.
+// - T2-VENCIDO: en trips.txt pero su service_id no está en calendar → NO se
+//   inserta (su service no circula en la ventana).
 // - T3-SOLO-STOP-TIMES: solo aparece en stop_times → NI SE INSERTA.
+// - T4-UNA-PARADA: en trips.txt y con servicio activo, pero con una sola
+//   parada → no puede tener fila en HorarioTren (hacen falta dos extremos
+//   distintos), así que sus paradas TAMPOCO se insertan: meterlas sería el
+//   bucle de huérfanas que se comía el presupuesto de E/S.
 const ZIP_HUERFANOS = zipGtfs({
   'agency.txt':
     'agency_id,agency_name,agency_url,agency_timezone\n1,Renfe,https://renfe.com,Europe/Madrid\n',
@@ -293,7 +297,8 @@ const ZIP_HUERFANOS = zipGtfs({
   'trips.txt':
     'route_id,service_id,trip_id,trip_short_name\n' +
     'R1,S1,T1-2026-09-29,01234\n' +
-    'R1,S-VENCIDO,T2-VENCIDO,09999\n',
+    'R1,S-VENCIDO,T2-VENCIDO,09999\n' +
+    'R1,S1,T4-UNA-PARADA,07777\n',
   'stop_times.txt':
     'trip_id,arrival_time,departure_time,stop_id,stop_sequence\n' +
     'T1-2026-09-29,08:00:00,08:00:00,17000,1\n' +
@@ -301,7 +306,8 @@ const ZIP_HUERFANOS = zipGtfs({
     'T2-VENCIDO,09:00:00,09:00:00,17000,1\n' +
     'T2-VENCIDO,11:00:00,11:00:00,28000,2\n' +
     'T3-SOLO-STOP-TIMES,12:00:00,12:00:00,17000,1\n' +
-    'T3-SOLO-STOP-TIMES,14:00:00,14:00:00,28000,2\n',
+    'T3-SOLO-STOP-TIMES,14:00:00,14:00:00,28000,2\n' +
+    'T4-UNA-PARADA,09:00:00,09:00:00,17000,1\n',
 });
 
 let servidor: Server;
@@ -498,17 +504,20 @@ describe('sincronizarHorarios: filtro y limpieza de ParadaHorario', () => {
     await sincronizarHorarios(logger);
   }
 
-  it('solo inserta paradas de trips presentes en trips.txt Y con fechas en la ventana', async () => {
+  it('solo inserta paradas de viajes que acaban de recibir fila en HorarioTren', async () => {
     await sincronizarFeedHuerfanos();
 
-    // T2 está en trips.txt pero su service no circula en la ventana: meter sus
-    // paradas sería un bucle (la limpieza las borraría como huérfanas en este
-    // mismo run y el siguiente volvería a insertarlas: 216.564 inserts y
-    // 164.058 deletes al día en producción). T3 solo aparece en stop_times.
+    // T2 está en trips.txt pero su service no circula en la ventana; T3 solo
+    // aparece en stop_times; T4 está en la ventana pero no puede tener
+    // HorarioTren (una sola parada, sin dos extremos distintos). Ninguno de
+    // los tres debe ni una fila: meterla sería el bucle de huérfanas (se
+    // inserta y la limpieza lo borra en el mismo run: 216.564 inserts y
+    // 164.058 deletes al día en producción).
     const insertados = new Set(store.paradasCreateMany.flat());
     expect(insertados).toEqual(new Set(['T1-2026-09-29']));
     expect(insertados.has('T2-VENCIDO')).toBe(false);
     expect(insertados.has('T3-SOLO-STOP-TIMES')).toBe(false);
+    expect(insertados.has('T4-UNA-PARADA')).toBe(false);
   });
 
   it('retira como huérfanas las paradas de un trip sin ninguna fila en HorarioTren', async () => {

@@ -1012,7 +1012,18 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
     const servicePorTrip = new Map<string, string>();
     /** Servicios con ALGÚN día activo dentro de la ventana [desde, hasta]. */
     const servicesEnVentana = new Set<string>();
-    let loteParadas: ParadaHorarioCruda[] = [];
+    /**
+     * Viajes de este feed que acaban de recibir fila en `HorarioTren`: SOLO
+     * sus paradas se escriben en `ParadaHorario`. Una parada sin horario es
+     * huérfana y la limpieza la borra en este mismo run, así que insertarla
+     * era un insert+delete gratis que se repetía cada día (medido: 2.590
+     * viajes huérfanos por sync). El volcado se hace al final del feed, con
+     * este conjunto ya completo, en vez de durante el stream.
+     */
+    const tripsConHorario = new Set<string>();
+    const loteParadas: ParadaHorarioCruda[] = [];
+    /** Paradas leídas que NO se escribirán (viaje sin fila en HorarioTren). */
+    let sinHorario = 0;
     let errorParadas: unknown = null;
     let msParadas = 0;
     let filasParadas = 0;
@@ -1026,28 +1037,37 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
     let iArr = -1;
     let iDep = -1;
 
-    /** Escribe un lote y deja constancia de cuánto se tarda en la BD. */
+    /**
+     * Escribe las paradas bufferizadas del feed y deja constancia de cuánto
+     * se tarda en la BD. Se trocea en lotes de `TAM_LOTE_PARADAS` (límite de
+     * parámetros de PG) y solo se meten las de viajes con fila en
+     * `HorarioTren` (`tripsConHorario`): el resto no serviría para ningún
+     * cruce y la limpieza las retiraría como huérfanas.
+     */
     const vaciarLoteParadas = async () => {
-      if (loteParadas.length === 0) return;
-      const lote = loteParadas;
-      loteParadas = [];
-      const inicio = Date.now();
-      try {
-        const resultado = await prisma.paradaHorario.createMany({
-          data: lote,
-          skipDuplicates: true,
-        });
-        insertadasParadas += resultado.count;
-      } catch (error) {
-        // Un fallo aquí (tabla sin migrar, cuota...) no debe tumbar el sync de
-        // horarios: se corta el volcado de este feed y el próximo run lo
-        // reintenta. No se borra nada, así que no se pierde información.
-        if (!errorParadas) {
-          errorParadas = error;
-          logger.error({ url, err: error }, 'No se pudieron guardar las paradas GTFS');
+      while (loteParadas.length > 0 && !errorParadas) {
+        const lote = loteParadas.splice(0, TAM_LOTE_PARADAS);
+        const validas = lote.filter((p) => tripsConHorario.has(p.tripId));
+        sinHorario += lote.length - validas.length;
+        if (validas.length === 0) continue;
+        const inicio = Date.now();
+        try {
+          const resultado = await prisma.paradaHorario.createMany({
+            data: validas,
+            skipDuplicates: true,
+          });
+          insertadasParadas += resultado.count;
+        } catch (error) {
+          // Un fallo aquí (tabla sin migrar, cuota...) no debe tumbar el sync de
+          // horarios: se corta el volcado de este feed y el próximo run lo
+          // reintenta. No se borra nada, así que no se pierde información.
+          if (!errorParadas) {
+            errorParadas = error;
+            logger.error({ url, err: error }, 'No se pudieron guardar las paradas GTFS');
+          }
+        } finally {
+          msParadas += Date.now() - inicio;
         }
-      } finally {
-        msParadas += Date.now() - inicio;
       }
     };
 
@@ -1111,9 +1131,10 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
             // este mismo run, para volver a insertarla en el siguiente.
             sinVentana++;
           } else {
+            // Sin volcado aquí: se bufferiza y se escribe al final del feed,
+            // cuando se sabe qué viajes acaban de recibir fila en HorarioTren.
             loteParadas.push({ tripId, orden, estacionId, llegadaMin: llegada, salidaMin: salida });
             filasParadas++;
-            if (loteParadas.length >= TAM_LOTE_PARADAS) await vaciarLoteParadas();
             if (filasParadas % 200_000 === 0) {
               logger.info(
                 {
@@ -1122,7 +1143,7 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
                   leidas: filasParadas,
                   descartadas: sinTripsTxt,
                   fueraVentana: sinVentana,
-                  insertadas: insertadasParadas,
+                  enBuffer: loteParadas.length,
                   msParadas,
                   ms: Date.now() - inicioFeed,
                   mb: memoriaMb(),
@@ -1137,7 +1158,6 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
         registrarExtremo(extremos, tripId, parada);
       },
     });
-    await vaciarLoteParadas();
 
     const msFeed = Date.now() - inicioFeed;
     logger.info(
@@ -1149,7 +1169,7 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
         filasParadas,
         sinTripsTxt,
         sinVentana,
-        insertadas: insertadasParadas,
+        enBuffer: loteParadas.length,
         msParadas,
         msStream: msFeed - msParadas,
         ms: msFeed,
@@ -1283,6 +1303,10 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
       // route_long_name es la ruta ("MADRID-CHAMARTIN -- ..."), no el operador.
       const operador = fuente.operador ?? operadorPorRuta.get(routeId) ?? null;
       const duracionMin = Math.max(1, ext.ultima.llegada - ext.primera.salida);
+      // De aquí en adelante el viaje SÍ tendrá fila en HorarioTren (fechas,
+      // extremos y estaciones comprobados arriba): sus paradas se podrán
+      // escribir en ParadaHorario sin que la limpieza las tome por huérfanas.
+      tripsConHorario.add(tripId);
 
       for (const fechaIso of fechas) {
         const partes = fechaIso.split('-').map(Number);
@@ -1307,6 +1331,9 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
       }
     }
     await vaciarLote();
+    // Paradas del feed: ahora que `tripsConHorario` está completo, se escriben
+    // solo las de viajes con fila en HorarioTren (las demás serían huérfanas).
+    await vaciarLoteParadas();
     if (errorParadas) {
       // Las paradas de este feed no están completas: cuenta como feed fallido
       // para que la limpieza final no borre paradas de otros trips
@@ -1325,6 +1352,7 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
         fechas: fechasCache.size,
         insertados,
         paradas: insertadasParadas,
+        sinHorario,
         msParadas,
         ms: Date.now() - inicioFeed,
         mb: memoriaMb(),
