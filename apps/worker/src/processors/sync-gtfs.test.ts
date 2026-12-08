@@ -65,6 +65,10 @@ const { prismaMock, store } = vi.hoisted(() => {
     paradasCreateMany: [] as string[][],
     /** tripIds de cada `paradaHorario.deleteMany` (limpieza obsoletas/huérfanas). */
     paradasBorradas: [] as string[][],
+    /** Formas (shapes.txt) guardadas: id → hash + puntos. */
+    formas: new Map<string, { hash: string; puntos: unknown }>(),
+    /** Ids de cada `forma.upsert` (para comprobar que no se reescribe lo igual). */
+    formasUpserts: [] as string[],
   };
 
   const prismaMock = {
@@ -198,6 +202,25 @@ const { prismaMock, store } = vi.hoisted(() => {
         return { count: antes - store.paradas.length };
       },
     },
+    forma: {
+      findMany: async () => [...store.formas].map(([id, f]) => ({ id, hash: f.hash })),
+      upsert: async (args: {
+        where: { id: string };
+        update: { hash: string; puntos: unknown };
+        create: { id: string; hash: string; puntos: unknown };
+      }) => {
+        store.formasUpserts.push(args.where.id);
+        store.formas.set(args.where.id, {
+          hash: args.create.hash,
+          puntos: args.create.puntos,
+        });
+        return store.formas.get(args.where.id);
+      },
+      deleteMany: async (args: { where: { id: { in: string[] } } }) => {
+        for (const id of args.where.id.in) store.formas.delete(id);
+        return { count: args.where.id.in.length };
+      },
+    },
     // Solo lo usa la limpieza de ParadaHorario (obsoletas + huérfanas)
     $queryRawUnsafe: async (sql: string) => {
       if (!/SELECT DISTINCT "tripId" FROM "HorarioTren"/.test(sql)) {
@@ -310,6 +333,30 @@ const ZIP_HUERFANOS = zipGtfs({
     'T4-UNA-PARADA,09:00:00,09:00:00,17000,1\n',
 });
 
+// Feed mínimo con shapes.txt (geometría de la vía): el CER lo trae, el AV/LD
+// no. Se usa para comprobar que las formas se guardan con hash y no se
+// reescriben si no cambian.
+const ZIP_SHAPES = zipGtfs({
+  'agency.txt':
+    'agency_id,agency_name,agency_url,agency_timezone\n1,Renfe,https://renfe.com,Europe/Madrid\n',
+  'stops.txt':
+    'stop_id,stop_name,stop_lat,stop_lon\n' +
+    '17000,Madrid-Chamartín,40.47,-3.68\n' +
+    '28000,Barcelona-Sants,41.38,2.14\n',
+  'routes.txt': 'route_id,agency_id,route_short_name,route_long_name,route_type\nR1,1,CER,,2\n',
+  'calendar.txt': CALENDAR,
+  'trips.txt': 'route_id,service_id,trip_id,trip_short_name\nR1,S1,T-SHAPE,01111\n',
+  'stop_times.txt':
+    'trip_id,arrival_time,departure_time,stop_id,stop_sequence\n' +
+    'T-SHAPE,08:00:00,08:00:00,17000,1\n' +
+    'T-SHAPE,12:00:00,12:00:00,28000,2\n',
+  'shapes.txt':
+    'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n' +
+    'S1,40.47,-3.68,1\n' +
+    'S1,40.9,-3.0,2\n' +
+    'S1,41.38,2.14,3\n',
+});
+
 let servidor: Server;
 let base = '';
 const peticiones: Array<{ url?: string; apikey?: string }> = [];
@@ -320,6 +367,7 @@ beforeAll(async () => {
     res.writeHead(200, { 'content-type': 'application/zip' });
     if (req.url?.includes('ouigo')) res.end(ZIP_OUIGO);
     else if (req.url?.includes('huerfanos')) res.end(ZIP_HUERFANOS);
+    else if (req.url?.includes('shapes')) res.end(ZIP_SHAPES);
     else res.end(ZIP_PRINCIPAL);
   });
   await new Promise<void>((resolve) => servidor.listen(0, '127.0.0.1', resolve));
@@ -341,6 +389,8 @@ beforeEach(() => {
   store.reparaciones.length = 0;
   store.paradasCreateMany.length = 0;
   store.paradasBorradas.length = 0;
+  store.formas.clear();
+  store.formasUpserts.length = 0;
   peticiones.length = 0;
 });
 
@@ -731,5 +781,27 @@ describe('repararTripIdsDesactualizados', () => {
     const { base, consultas } = doble([]);
     await expect(repararTripIdsDesactualizados(base, [], publicados())).resolves.toBe(0);
     expect(consultas()).toBe(0);
+  });
+});
+
+describe('sincronizarHorarios: formas (shapes.txt)', () => {
+  it('guarda las formas de la v�a y no reescribe las que no cambian', async () => {
+    process.env.GTFS_ZIP_URLS = `${base}/shapes.zip`;
+    process.env.GTFS_ZIP_URLS_OUIGO = '';
+    await sincronizarEstaciones(logger);
+    await sincronizarHorarios(logger);
+
+    expect([...store.formas.keys()]).toEqual(['S1']);
+    expect(store.formas.get('S1')?.puntos).toEqual([
+      { lat: 40.47, lng: -3.68 },
+      { lat: 40.9, lng: -3.0 },
+      { lat: 41.38, lng: 2.14 },
+    ]);
+    expect(store.formasUpserts).toEqual(['S1']);
+
+    // Segunda tirada con el mismo contenido: el hash no cambia y no se
+    // reescribe ni una fila (la E/S de Supabase no se entera).
+    await sincronizarHorarios(logger);
+    expect(store.formasUpserts).toEqual(['S1']);
   });
 });

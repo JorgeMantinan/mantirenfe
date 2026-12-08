@@ -1,15 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TrenesService } from './trenes.service';
 
-const { paradaFindManyMock, horarioFindManyMock } = vi.hoisted(() => ({
+const { paradaFindManyMock, horarioFindManyMock, formaFindManyMock } = vi.hoisted(() => ({
   paradaFindManyMock: vi.fn(),
   horarioFindManyMock: vi.fn(),
+  formaFindManyMock: vi.fn(),
 }));
 
 vi.mock('@mantirenfe/database', () => ({
   getPrisma: () => ({
     paradaHorario: { findMany: paradaFindManyMock },
     horarioTren: { findMany: horarioFindManyMock },
+    forma: { findMany: formaFindManyMock },
   }),
   buscarEstaciones: vi.fn(),
 }));
@@ -24,6 +26,8 @@ describe('TrenesService.rutaTrip / rutaTrips', () => {
   beforeEach(() => {
     paradaFindManyMock.mockReset();
     horarioFindManyMock.mockReset();
+    formaFindManyMock.mockReset();
+    formaFindManyMock.mockResolvedValue([]);
   });
 
   it('devuelve las paradas ordenadas con sus coordenadas', async () => {
@@ -212,5 +216,49 @@ describe('TrenesService.rutaTrip / rutaTrips', () => {
     });
 
     expect(ruta.tripId).toBe('cercana');
+  });
+
+  it('devuelve la geometría real de la vía cuando sus extremos encajan con la ruta', async () => {
+    // El feed CER trae shapes.txt con shape_id vacío: el enlace se resuelve
+    // por extremos. Aquí una forma (guardada «al revés» respecto a la ruta)
+    // encaja con Origen→Destino y otra no se acerca ni de lejos.
+    paradaFindManyMock.mockResolvedValue([
+      {
+        tripId: 'trip-1',
+        llegadaMin: 0,
+        salidaMin: 0,
+        estacion: { nombre: 'Origen', latitud: 40.0, longitud: -3.0 },
+      },
+      {
+        tripId: 'trip-1',
+        llegadaMin: 60,
+        salidaMin: 61,
+        estacion: { nombre: 'Destino', latitud: 40.3, longitud: -3.3 },
+      },
+    ]);
+    formaFindManyMock.mockResolvedValue([
+      {
+        puntos: [
+          { lat: 41.5, lng: -1.0 },
+          { lat: 41.6, lng: -1.1 },
+        ],
+      },
+      {
+        puntos: [
+          { lat: 40.31, lng: -3.31 },
+          { lat: 40.15, lng: -3.1 },
+          { lat: 40.01, lng: -3.01 },
+        ],
+      },
+    ]);
+
+    const ruta = await new TrenesService().rutaTrip('trip-1');
+
+    expect(ruta.forma).toEqual([
+      { latitud: 40.01, longitud: -3.01 },
+      { latitud: 40.15, longitud: -3.1 },
+      { latitud: 40.31, longitud: -3.31 },
+    ]);
+    expect(formaFindManyMock).toHaveBeenCalled();
   });
 });

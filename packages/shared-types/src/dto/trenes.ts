@@ -119,6 +119,13 @@ export interface PuntoRuta {
 export interface RutaTripResponse {
   tripId: string;
   puntos: PuntoRuta[];
+  /**
+   * Geometría real de la vía (`shapes.txt` del GTFS) cuando el feed la
+   * publica: cientos de puntos en vez de rectas entre paradas. El feed AV/LD
+   * no la trae y el CER la trae sin enlazar (`shape_id` vacío en trips.txt),
+   * así que el API la empareja con la ruta por sus extremos.
+   */
+  forma?: Array<{ latitud: number; longitud: number }>;
 }
 
 export const criterioDisponibilidadSchema = z.object({

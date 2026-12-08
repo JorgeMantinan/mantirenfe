@@ -1,5 +1,6 @@
 import type { Logger } from 'pino';
 import unzipper from 'unzipper';
+import { createHash } from 'node:crypto';
 import { getPrisma } from '@mantirenfe/database';
 import { VENTANA_GTFS_DIAS } from '@mantirenfe/shared-types';
 import { hoyGtfs } from './reloj';
@@ -63,6 +64,9 @@ const ENTRADAS_PEQUENAS = [
   'routes.txt',
   'agency.txt',
   'trips.txt',
+  // Geometría de la vía (4,2 MB en el feed CER): solo la lee este feed; el
+  // AV/LD ni la trae. Sin ella el mapa une paradas con rectas.
+  'shapes.txt',
 ];
 
 /**
@@ -943,6 +947,82 @@ async function limpiarParadasObsoletas(
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* Formas GTFS (shapes.txt): la geometría real de la vía.             */
+/* ------------------------------------------------------------------ */
+
+/** Forma parseada: puntos en orden + hash del contenido. */
+type FormaGtfs = { hash: string; puntos: Array<{ lat: number; lng: number }> };
+
+/**
+ * `shapes.txt` → id → {hash, puntos}. Solo el feed CER lo trae (4,2 MB), y lo
+ * trae SIN enlazar: `shape_id` está vacío en las 133.915 filas de trips.txt,
+ * así que no se puede saber qué viaje usa qué forma. Se guarda tal cual y el
+ * API la empareja con cada ruta por sus extremos (primera/última parada).
+ */
+function parsearShapes(buf: Buffer | undefined): Map<string, FormaGtfs> {
+  const porId = new Map<string, Array<{ seq: number; lat: number; lng: number }>>();
+  if (!buf) return new Map();
+  for (const fila of parsearCsv(buf)) {
+    const id = fila.shape_id;
+    const lat = Number(fila.shape_pt_lat);
+    const lng = Number(fila.shape_pt_lon);
+    const seq = Number(fila.shape_pt_sequence);
+    if (!id || !Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(seq)) continue;
+    const lista = porId.get(id);
+    if (lista) lista.push({ seq, lat, lng });
+    else porId.set(id, [{ seq, lat, lng }]);
+  }
+  const formas = new Map<string, FormaGtfs>();
+  for (const [id, lista] of porId) {
+    lista.sort((a, b) => a.seq - b.seq);
+    const puntos = lista.map(({ lat, lng }) => ({ lat, lng }));
+    const hash = createHash('sha256').update(JSON.stringify(puntos)).digest('hex');
+    formas.set(id, { hash, puntos });
+  }
+  return formas;
+}
+
+/**
+ * Escribe SOLO las formas nuevas o cambiadas (comparando hash) y retira las
+ * que el feed ya no trae. `shapes.txt` es estático: en un día normal no se
+ * escribe ni una fila, así que la E/S de Supabase no se entera.
+ */
+async function sincronizarFormas(
+  cliente: ClientePrisma,
+  formas: Map<string, FormaGtfs>,
+  logger: Logger,
+): Promise<void> {
+  if (formas.size === 0) return; // feed sin shapes (AV/LD): ni se toca la BD
+  try {
+    const existentes = await cliente.forma.findMany({ select: { id: true, hash: true } });
+    const previas = new Map(existentes.map((f) => [f.id, f.hash]));
+    const actuales = new Set(formas.keys());
+    const aEscribir = [...formas].filter(([id, f]) => previas.get(id) !== f.hash);
+    const aRetirar = existentes.filter((f) => !actuales.has(f.id)).map((f) => f.id);
+    for (const [id, f] of aEscribir) {
+      await cliente.forma.upsert({
+        where: { id },
+        update: { hash: f.hash, puntos: f.puntos },
+        create: { id, hash: f.hash, puntos: f.puntos },
+      });
+    }
+    if (aRetirar.length > 0) {
+      await cliente.forma.deleteMany({ where: { id: { in: aRetirar } } });
+    }
+    if (aEscribir.length > 0 || aRetirar.length > 0) {
+      logger.info(
+        { formas: formas.size, escritas: aEscribir.length, retiradas: aRetirar.length },
+        'Formas GTFS sincronizadas',
+      );
+    }
+  } catch (error) {
+    // La tabla puede tardar en existir (migración pendiente) o la BD estar
+    // saturada: las formas son un adorno, el sync no se tumbará por ellas.
+    logger.warn({ err: error }, 'No se pudieron sincronizar las formas GTFS');
+  }
+}
+
 export async function sincronizarHorarios(logger: Logger): Promise<number> {
   const prisma = getPrisma();
   // "Hoy" en el reloj peninsular (el mismo con el que se guardan las fechas
@@ -986,6 +1066,8 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
   let tripIdsReparados = 0;
   const feeds = fuentesGtfs();
   const tripsConocidos = new Set<string>();
+  /** Formas (shapes.txt) de todos los feeds, para volcarlas con diff por hash. */
+  const formas = new Map<string, FormaGtfs>();
   let feedsOk = 0;
 
   for (const fuente of feeds) {
@@ -1183,6 +1265,9 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
     const calendarDatesBuf = buffers.get('calendar_dates.txt');
     const routesBuf = buffers.get('routes.txt');
     const agencyBuf = buffers.get('agency.txt');
+    // Geometría de la vía (solo el feed CER la trae): se acumula para
+    // volcarla después con diff por hash.
+    for (const [id, forma] of parsearShapes(buffers.get('shapes.txt'))) formas.set(id, forma);
     buffers.clear();
 
     if (!tripsBuf) {
@@ -1360,6 +1445,10 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
       'Horarios GTFS importados',
     );
   }
+
+  // Formas de la vía (shapes.txt): volcado con diff por hash — un día normal
+  // no escribe ni una fila. Nunca tira del sync si falla (ver ahí dentro).
+  await sincronizarFormas(prisma, formas, logger);
 
   // Días por delante de la ventana: `diasActivos` recorta las fechas en
   // [desde, hasta], así que la sync ya no vuelve a tocar esos días. Sin este

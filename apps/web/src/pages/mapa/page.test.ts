@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { PosicionTrenResponse, PuntoTraza } from '@mantirenfe/shared-types';
-import { incorporarPuntos, restoDesdeRuta, trazaDesdeRuta } from './page';
+import type { PosicionTrenResponse, PuntoTraza, RutaTripResponse } from '@mantirenfe/shared-types';
+import { incorporarPuntos, puntosParaDibujar, restoDesdeRuta, trazaDesdeRuta } from './page';
 
 function posicion(
   id: string,
@@ -217,5 +217,31 @@ describe('restoDesdeRuta (lo que le queda al tren)', () => {
       [40.1, -3.0],
       [40.2, -3.0],
     ]);
+  });
+});
+
+/**
+ * El trayecto se dibuja con la geometría real de la vía cuando el feed la
+ * trae (shapes): si no, con las paradas — que son rectas entre estaciones y
+ * no siguen la curva del raíl.
+ */
+describe('puntosParaDibujar (geometría del trayecto)', () => {
+  const paradas = [
+    { latitud: 40.0, longitud: -3.0 },
+    { latitud: 41.0, longitud: -4.0 },
+  ];
+  const forma = [
+    { latitud: 40.1, longitud: -3.1 },
+    { latitud: 40.5, longitud: -3.5 },
+    { latitud: 41.0, longitud: -4.0 },
+  ];
+
+  it('prefiere la forma real de la vía si el feed la trae', () => {
+    expect(puntosParaDibujar({ puntos: paradas, forma })).toEqual(forma);
+  });
+
+  it('sin forma (o con una sola parada) se dibuja con las paradas', () => {
+    expect(puntosParaDibujar({ puntos: paradas })).toEqual(paradas);
+    expect(puntosParaDibujar({ puntos: paradas, forma: [forma[0]!] })).toEqual(paradas);
   });
 });

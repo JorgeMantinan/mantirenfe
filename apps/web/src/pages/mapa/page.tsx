@@ -158,6 +158,20 @@ function distancia2AlSegmento(
   return px * px + py * py;
 }
 
+/**
+ * Geometría a dibujar del trayecto: la forma real de la vía (shapes del GTFS,
+ * cientos de puntos que siguen la curva) si el feed la trae; si no, las
+ * paradas de la ruta (rectas entre estaciones). El feed AV/LD no publica
+ * shapes y el CER los trae sin enlazar, así que el API los empareja por
+ * extremos y solo los devuelve cuando encajan.
+ */
+export function puntosParaDibujar(ruta: {
+  puntos: ReadonlyArray<Pick<PuntoRuta, 'latitud' | 'longitud'>>;
+  forma?: ReadonlyArray<Pick<PuntoRuta, 'latitud' | 'longitud'>>;
+}): ReadonlyArray<Pick<PuntoRuta, 'latitud' | 'longitud'>> {
+  return ruta.forma && ruta.forma.length >= 2 ? ruta.forma : ruta.puntos;
+}
+
 /** Índice del tramo más cercano a la posición y su distancia² (en grados). */
 function tramoMasCercano(
   ruta: ReadonlyArray<Pick<PuntoRuta, 'latitud' | 'longitud'>>,
@@ -373,6 +387,8 @@ interface PopupProps {
   onAlternar: (vehiculo: string, tripId?: string | null) => void;
   /** Puntos de la ruta del tren (vacío = el trip no tiene ruta en la BD). */
   ruta: PuntoRuta[] | null;
+  /** ¿Sigue en vuelo la petición de la ruta? (mientras tanto, no hay texto definitivo) */
+  cargandoRuta: boolean;
 }
 
 /**
@@ -387,6 +403,7 @@ const PopupTren = memo(function PopupTren({
   trazaVisible,
   onAlternar,
   ruta,
+  cargandoRuta,
 }: PopupProps) {
   const { t } = useTranslation();
   const indemnizacion = tren.retrasoSeg != null ? funcionIndemnizacion(tren.retrasoSeg) : null;
@@ -402,6 +419,11 @@ const PopupTren = memo(function PopupTren({
   const visible = trazaEste !== null && trazaVisible;
   const rutaEste = tren.tripId && ruta ? ruta : null;
   const rutaDisponible = rutaEste !== null && rutaEste.length >= 2;
+  // Mientras algo siga en vuelo y no haya nada todavía que enseñar, se dice
+  // «Cargando...»: la traza llega antes que la ruta (~1 s) y sin esta
+  // comprobación el popup parpadeaba «Traza no disponible» en ese intervalo,
+  // que es lo que hacía parecer que había muchísimos trenes sin recorrido.
+  const cargando = !trazaDisponible && !rutaDisponible && (cargandoTraza || cargandoRuta);
 
   return (
     <div className="space-y-1 text-sm">
@@ -440,7 +462,7 @@ const PopupTren = memo(function PopupTren({
         })}
       </p>
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {cargandoTraza && trazaEste === null ? (
+        {cargando ? (
           <Button variant="outline" size="sm" disabled>
             {t('mapa.cargando')}
           </Button>
@@ -575,6 +597,10 @@ export function PaginaMapa() {
   // `para` es el vehículo: si mientras está en vuelo se abre otro tren, la
   // respuesta vieja no se llega a pintar.
   const [ruta, setRuta] = useState<{ para: string; datos: RutaTripResponse } | null>(null);
+  // La ruta tarda ~1 s (2 consultas) y la traza llega antes: sin este flag el
+  // popup enseñaba «Traza no disponible» durante esa espera, que es lo que
+  // hacía parecer que había muchísimos trenes sin recorrido.
+  const [cargandoRuta, setCargandoRuta] = useState(false);
 
   // Única petición de traza viva: si cambia el popup (u otra llega antes),
   // la anterior se aborta y su respuesta se descarta.
@@ -660,6 +686,7 @@ export function PaginaMapa() {
       peticionRuta.current?.control.abort();
       const control = new AbortController();
       peticionRuta.current = { tripId: tren.tripId, control };
+      setCargandoRuta(true);
       const params = new URLSearchParams({ tripId: tren.tripId });
       if (tren.numeroTren) params.set('numeroTren', tren.numeroTren);
       params.set('lat', String(tren.latitud));
@@ -673,7 +700,10 @@ export function PaginaMapa() {
           // popup efímero: no bloquear el mapa por un error de la ruta
         })
         .finally(() => {
-          if (peticionRuta.current?.control === control) peticionRuta.current = null;
+          if (peticionRuta.current?.control === control) {
+            peticionRuta.current = null;
+            setCargandoRuta(false);
+          }
         });
     },
     [ruta?.para],
@@ -733,7 +763,7 @@ export function PaginaMapa() {
   // (ámbar sólido) hasta el destino. Se recalcula en cada refresco, así la
   // línea sigue al tren mientras su popup está abierto.
   const trenSeleccionado = ruta ? (visibles.find((v) => v.id === ruta.para) ?? null) : null;
-  const puntosRuta = ruta && trenSeleccionado ? ruta.datos.puntos : null;
+  const puntosRuta = ruta && trenSeleccionado ? puntosParaDibujar(ruta.datos) : null;
   const trazoHecho =
     trenSeleccionado && puntosRuta ? trazaDesdeRuta(puntosRuta, trenSeleccionado) : [];
   const trazoFalta =
@@ -867,15 +897,18 @@ export function PaginaMapa() {
                   encuentran en el tren: lo recorrido (discontinuo, desde la
                   estación de salida) y lo que le queda (ámbar sólido, hasta el
                   destino). Se pide al abrir el popup y se borra al cerrarlo:
-                  solo hay una ruta a la vez, así el mapa no se llena. */}
-              {trazoHecho.length >= 2 && (
+                  solo hay una ruta a la vez, así el mapa no se llena. Si el
+                  usuario pide además la traza grabada, el cálculo se aparta:
+                  un solo trazo a la vez (dos líneas del mismo tren encima se
+                  leían como dos rutas solapadas). */}
+              {!trazaVisible && trazoHecho.length >= 2 && (
                 <leaflet.Polyline
                   key={`hecho-${ruta?.para}`}
                   positions={trazoHecho}
                   pathOptions={trazas.navegador}
                 />
               )}
-              {trazoFalta.length >= 2 && (
+              {!trazaVisible && trazoFalta.length >= 2 && (
                 <leaflet.Polyline
                   key={`falta-${ruta?.para}`}
                   positions={trazoFalta}
@@ -931,6 +964,7 @@ export function PaginaMapa() {
                       setTraza((prev) => (prev?.vehiculo === tren.id ? null : prev));
                       setTrazaVisible(false);
                       setCargandoTraza(false);
+                      setCargandoRuta(false);
                     },
                   }}
                 >
@@ -942,6 +976,7 @@ export function PaginaMapa() {
                       trazaVisible={trazaVisible}
                       onAlternar={alternarTraza}
                       ruta={ruta && ruta.para === tren.id ? ruta.datos.puntos : null}
+                      cargandoRuta={cargandoRuta}
                     />
                   </leaflet.Popup>
                 </leaflet.CircleMarker>

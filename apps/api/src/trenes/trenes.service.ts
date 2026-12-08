@@ -67,6 +67,21 @@ interface ContextoRuta {
  */
 const MARGEN_RUTA_GRADOS = 0.25;
 
+/**
+ * Margen (grados ≈ 11 km) para dar por buena una forma (geometría de la
+ * vía) como la de esta ruta: los extremos de la forma deben caer sobre la
+ * primera/última parada (o al revés, si la forma está en sentido contrario).
+ */
+const MARGEN_FORMA_GRADOS = 0.1;
+
+/** Distancia² en grados entre dos puntos (suficiente para comparar). */
+function distancia2Punto(
+  a: { latitud: number; longitud: number },
+  b: { latitud: number; longitud: number },
+): number {
+  return (a.latitud - b.latitud) ** 2 + (a.longitud - b.longitud) ** 2;
+}
+
 /** Distancia² (en grados: basta para comparar) de un punto a un segmento. */
 function distancia2AlSegmento(
   p: { lat: number; lng: number },
@@ -138,6 +153,11 @@ export class TrenesService {
   /** Cliente DWR de la venta: su caché por ruta+fecha es por proceso (módulo). */
   private readonly fuenteVenta = new FuenteRenfeDwr();
   private cachePosiciones: CachePosiciones | null = null;
+  /** Shapes del GTFS cacheados (ver `formasGtfs`). */
+  private cacheFormas: {
+    caduca: number;
+    formas: Array<{ puntos: Array<{ latitud: number; longitud: number }> }>;
+  } | null = null;
   // Horarios por número para enriquecer el mapa: se recargan como mucho cada
   // 10 min (y se limpian al cambiar de día). Antes se consultaban a la BD en
   // CADA refresco del mapa (cada 30 s, hasta 5.000 filas de horarioTren):
@@ -570,7 +590,76 @@ export class TrenesService {
     }
 
     const rutas = await this.rutaTrips([...ids]);
-    return elegirRuta(rutas, tripId, posicion);
+    const elegida = elegirRuta(rutas, tripId, posicion);
+    // Si el feed publica la geometría de la vía (shapes), se devuelve también:
+    // la línea sigue las curvas del raíl en vez de unir paradas con rectas.
+    const forma = await this.formaDeRuta(elegida.puntos);
+    return forma ? { ...elegida, forma } : elegida;
+  }
+
+  /**
+   * Shapes del GTFS (`Forma`, solo feed CER) cacheados:144 filas estáticas,
+   * se cargan como mucho cada 30 min. Si la tabla aún no existe (migración
+   * pendiente) o la BD no responde, se queda en vacío un minuto: las formas
+   * son un adorno, la ruta se dibuja igual con las paradas.
+   */
+  private async formasGtfs(): Promise<
+    Array<{ puntos: Array<{ latitud: number; longitud: number }> }>
+  > {
+    if (this.cacheFormas && this.cacheFormas.caduca > Date.now()) return this.cacheFormas.formas;
+    const prisma = getPrisma();
+    try {
+      const filas = await prisma.forma.findMany({ select: { puntos: true } });
+      const formas: Array<{ puntos: Array<{ latitud: number; longitud: number }> }> = [];
+      for (const fila of filas) {
+        const bruto = fila.puntos as unknown;
+        if (!Array.isArray(bruto)) continue;
+        const puntos: Array<{ latitud: number; longitud: number }> = [];
+        for (const item of bruto) {
+          const punto = item as { lat?: unknown; lng?: unknown };
+          const lat = Number(punto.lat);
+          const lng = Number(punto.lng);
+          if (Number.isFinite(lat) && Number.isFinite(lng))
+            puntos.push({ latitud: lat, longitud: lng });
+        }
+        if (puntos.length >= 2) formas.push({ puntos });
+      }
+      this.cacheFormas = { caduca: Date.now() + 30 * 60_000, formas };
+      return formas;
+    } catch (error) {
+      this.logger.warn({ err: error }, 'No se pudieron leer las formas GTFS');
+      this.cacheFormas = { caduca: Date.now() + 60_000, formas: [] };
+      return [];
+    }
+  }
+
+  /**
+   * La forma cuyos extremos encajen con los de la ruta (en el sentido que
+   * sea). El feed CER trae `shapes.txt` pero con `shape_id` vacío en las
+   * 133.915 filas de trips.txt, así que el enlace viaje→forma se resuelve
+   * aquí por las estaciones de origen y destino.
+   */
+  private async formaDeRuta(
+    puntos: PuntoRuta[],
+  ): Promise<Array<{ latitud: number; longitud: number }> | null> {
+    if (puntos.length < 2) return null;
+    const primero = puntos[0];
+    const ultimo = puntos[puntos.length - 1];
+    if (!primero || !ultimo) return null;
+    let mejor: { puntos: Array<{ latitud: number; longitud: number }>; d: number } | null = null;
+    for (const { puntos: forma } of await this.formasGtfs()) {
+      const a = forma[0];
+      const b = forma[forma.length - 1];
+      if (!a || !b) continue;
+      const directa = Math.max(distancia2Punto(a, primero), distancia2Punto(b, ultimo));
+      const invertida = Math.max(distancia2Punto(a, ultimo), distancia2Punto(b, primero));
+      const d = Math.min(directa, invertida);
+      if (!mejor || d < mejor.d) {
+        mejor = { puntos: invertida < directa ? [...forma].reverse() : forma, d };
+      }
+    }
+    if (!mejor || Math.sqrt(mejor.d) > MARGEN_FORMA_GRADOS) return null;
+    return mejor.puntos;
   }
 
   /**

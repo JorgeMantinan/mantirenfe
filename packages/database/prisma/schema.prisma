@@ -359,3 +359,16 @@ model ImpuntualidadTren {
   @@unique([tripId, fecha])
   @@index([fecha])
 }
+
+// Geometría real de la vía (shapes.txt del GTFS): cientos de puntos que
+// siguen la curva del raíl, en vez de rectas entre paradas. El feed AV/LD no
+// publica shapes y el CER los publica pero con shape_id vacío en trips.txt,
+// así que aquí se guardan las formas tal cual (144 filas) y el API las
+// empareja con cada ruta por sus extremos. `hash` = sha256 del contenido:
+// el sync solo reescribe las formas que cambian (casi ninguna), para no
+// tocar la E/S de Supabase.
+model Forma {
+  id     String @id // shape_id del GTFS
+  hash   String
+  puntos Json // [{ "lat": .., "lng": .. }] ordenado por shape_pt_sequence
+}
