@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PosicionTrenResponse, PuntoTraza } from '@mantirenfe/shared-types';
-import { incorporarPuntos, trazaDesdeRuta } from './page';
+import { incorporarPuntos, restoDesdeRuta, trazaDesdeRuta } from './page';
 
 function posicion(
   id: string,
@@ -181,5 +181,41 @@ describe('trazaDesdeRuta (recorrido desde la estación de salida)', () => {
     expect(
       trazaDesdeRuta([{ latitud: 40.0, longitud: -3.0 }], { latitud: 40.0, longitud: -3.0 }),
     ).toEqual([]);
+  });
+});
+
+/**
+ * La ruta del tren seleccionado se pinta en dos mitades que se encuentran en
+ * el tren: lo recorrido (discontinuo) y lo que le queda (ámbar). Si las dos
+ * se dibujaran completas se solapaban, que era la queja.
+ */
+describe('restoDesdeRuta (lo que le queda al tren)', () => {
+  const ruta = [
+    { latitud: 40.0, longitud: -3.0 },
+    { latitud: 40.1, longitud: -3.0 },
+    { latitud: 40.2, longitud: -3.0 },
+  ];
+
+  it('empieza en el tren y sigue hasta el destino, sin pisar lo recorrido', () => {
+    expect(restoDesdeRuta(ruta, { latitud: 40.15, longitud: -3.0 })).toEqual([
+      [40.15, -3.0],
+      [40.2, -3.0],
+    ]);
+  });
+
+  it('un tren al final del trayecto ya no le queda nada por delante', () => {
+    // Termina donde está: los dos puntos coincidentes no pintan nada
+    expect(restoDesdeRuta(ruta, { latitud: 40.2, longitud: -3.0 })).toEqual([
+      [40.2, -3.0],
+      [40.2, -3.0],
+    ]);
+  });
+
+  it('si está fuera de su ruta enseña la ruta entera (no se queda sin línea)', () => {
+    expect(restoDesdeRuta(ruta, { latitud: 43.5, longitud: -8.5 })).toEqual([
+      [40.0, -3.0],
+      [40.1, -3.0],
+      [40.2, -3.0],
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import 'leaflet/dist/leaflet.css';
 import { useMap } from 'react-leaflet';
 import type { PosicionTrenResponse } from '@mantirenfe/shared-types';
@@ -9,6 +9,23 @@ import type { PosicionTrenResponse } from '@mantirenfe/shared-types';
  * raíz no se lleva los ~150 kB de leaflet.
  */
 export { CircleMarker, MapContainer, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
+
+/**
+ * Panel propio para las líneas (ruta, recorrido, traza): por debajo del
+ * panel de puntos (`overlayPane`, zIndex 400). Leaflet pinta en orden de
+ * inserción DENTRO de cada panel, y la ruta de un tren se añade al abrir su
+ * popup —después de los ~450 puntos—, con lo que sin panel propio las líneas
+ * taparían los trenes. Un Path que declara su propio panel recibe un
+ * renderizador SVG automático en él (`Map._getPaneRenderer`).
+ */
+export function PanelLineas({ nombre }: { nombre: string }) {
+  const map = useMap();
+  useLayoutEffect(() => {
+    if (map.getPane(nombre)) return;
+    map.createPane(nombre).style.zIndex = '350';
+  }, [map, nombre]);
+  return null;
+}
 
 /** Vuelve a medir el mapa cuando llegan posiciones (puede estar oculto al montar). */
 export function Actualizador({ posiciones }: { posiciones: PosicionTrenResponse[] }) {

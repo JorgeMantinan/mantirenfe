@@ -1,21 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TrenesService } from './trenes.service';
 
-const { paradaFindManyMock } = vi.hoisted(() => ({ paradaFindManyMock: vi.fn() }));
+const { paradaFindManyMock, horarioFindManyMock } = vi.hoisted(() => ({
+  paradaFindManyMock: vi.fn(),
+  horarioFindManyMock: vi.fn(),
+}));
 
 vi.mock('@mantirenfe/database', () => ({
-  getPrisma: () => ({ paradaHorario: { findMany: paradaFindManyMock } }),
+  getPrisma: () => ({
+    paradaHorario: { findMany: paradaFindManyMock },
+    horarioTren: { findMany: horarioFindManyMock },
+  }),
   buscarEstaciones: vi.fn(),
 }));
 
 /**
- * `GET /trenes/ruta` y `GET /trenes/rutas`: la ruta que recorre un tren, para
- * poder dibujarla en el mapa (la traza registrada es escasa y las posiciones en
- * vivo solo cubren lo visto mientras el mapa estaba abierto). La versión en
- * lote es la que usa el mapa para todos los trenes visibles de una vez.
+ * `GET /trenes/ruta`: la ruta que recorre un tren, para poder dibujarla en el
+ * mapa (la traza registrada es escasa y las posiciones en vivo solo cubren lo
+ * visto mientras el mapa estaba abierto). Con número de tren + posición se
+ * recuperan además las variantes del día y se elige la que pasa por el tren.
  */
 describe('TrenesService.rutaTrip / rutaTrips', () => {
-  beforeEach(() => paradaFindManyMock.mockReset());
+  beforeEach(() => {
+    paradaFindManyMock.mockReset();
+    horarioFindManyMock.mockReset();
+  });
 
   it('devuelve las paradas ordenadas con sus coordenadas', async () => {
     paradaFindManyMock.mockResolvedValue([
@@ -121,5 +130,87 @@ describe('TrenesService.rutaTrip / rutaTrips', () => {
       { tripId: 'con-ruta', puntos: [] },
       { tripId: 'sin-ruta', puntos: [] },
     ]);
+  });
+
+  it('con número de tren y posición, elige la variante que pasa por el tren', async () => {
+    // El 18035 llega referenciado en el feed a la pierna corta Linares→Vilches
+    // (que ya dejó atrás, a 180 km), mientras el vehículo va por la completa
+    // Jaén→Madrid: sin este cruce el mapa no dibujaba nada («en mitad de la
+    // nada»). Aquí ambas variantes pasan por el punto, así que gana la más
+    // completa.
+    horarioFindManyMock.mockResolvedValue([{ tripId: 'pierna' }, { tripId: 'completa' }]);
+    paradaFindManyMock.mockImplementation((args: { where: { tripId: { in: string[] } } }) => {
+      const filas: Array<Record<string, unknown>> = [];
+      if (args.where.tripId.in.includes('completa')) {
+        for (const [i, lat] of [40.0, 40.1, 40.2, 40.3].entries()) {
+          filas.push({
+            tripId: 'completa',
+            llegadaMin: i,
+            salidaMin: i,
+            estacion: { nombre: `C${i}`, latitud: lat, longitud: -3 },
+          });
+        }
+      }
+      if (args.where.tripId.in.includes('pierna')) {
+        filas.push(
+          {
+            tripId: 'pierna',
+            llegadaMin: 0,
+            salidaMin: 0,
+            estacion: { nombre: 'P0', latitud: 40.0, longitud: -3 },
+          },
+          {
+            tripId: 'pierna',
+            llegadaMin: 10,
+            salidaMin: 10,
+            estacion: { nombre: 'P1', latitud: 40.05, longitud: -3 },
+          },
+        );
+      }
+      return Promise.resolve(filas);
+    });
+
+    const ruta = await new TrenesService().rutaTrip('pierna', {
+      numeroTren: '18035',
+      lat: 40.15,
+      lng: -3,
+    });
+
+    expect(ruta.tripId).toBe('completa');
+    expect(ruta.puntos).toHaveLength(4);
+    expect(horarioFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ numeroTren: '18035' }),
+      }),
+    );
+  });
+
+  it('si ninguna variante pasa por el tren, devuelve la más cercana', async () => {
+    horarioFindManyMock.mockResolvedValue([{ tripId: 'pedida' }, { tripId: 'cercana' }]);
+    paradaFindManyMock.mockImplementation((args: { where: { tripId: { in: string[] } } }) => {
+      const filas: Array<Record<string, unknown>> = [];
+      const porTrip: Record<string, number[]> = { pedida: [41.0, 41.1], cercana: [40.5, 40.6] };
+      for (const tripId of args.where.tripId.in) {
+        for (const [i, lat] of (porTrip[tripId] ?? []).entries()) {
+          filas.push({
+            tripId,
+            llegadaMin: i * 10,
+            salidaMin: i * 10,
+            estacion: { nombre: `${tripId}-${i}`, latitud: lat, longitud: -3 },
+          });
+        }
+      }
+      return Promise.resolve(filas);
+    });
+
+    // Ninguna pasa por (40.15, -3) (la más cercana está a 0,35°): se queda con
+    // la menos lejos en vez de devolver un rayo desde el otro extremo.
+    const ruta = await new TrenesService().rutaTrip('pedida', {
+      numeroTren: '18035',
+      lat: 40.15,
+      lng: -3,
+    });
+
+    expect(ruta.tripId).toBe('cercana');
   });
 });

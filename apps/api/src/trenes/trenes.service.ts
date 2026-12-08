@@ -51,6 +51,87 @@ interface TrayectoFrecuente {
   fecha: string;
 }
 
+/** Datos con los que se pide la ruta de un tren (para elegir la variante). */
+interface ContextoRuta {
+  numeroTren?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+/**
+ * Margen (grados ≈ 28 km) para dar por buena una ruta como «la que pasa por
+ * donde está el tren». Holgado a propósito: los candidatos son SIEMPRE
+ * variantes del mismo número de tren (mismo corredor), así que no hay riesgo
+ * de confundirlo con la vía de otro servicio; el margen solo tiene que cubrir
+ * lo que la recta entre paradas largas se aparta de la vía real (curvas).
+ */
+const MARGEN_RUTA_GRADOS = 0.25;
+
+/** Distancia² (en grados: basta para comparar) de un punto a un segmento. */
+function distancia2AlSegmento(
+  p: { lat: number; lng: number },
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const dx = b.lat - a.lat;
+  const dy = b.lng - a.lng;
+  const tramo2 = dx * dx + dy * dy;
+  if (tramo2 === 0) return (p.lat - a.lat) ** 2 + (p.lng - a.lng) ** 2;
+  let t = ((p.lat - a.lat) * dx + (p.lng - a.lng) * dy) / tramo2;
+  t = Math.max(0, Math.min(1, t));
+  const px = a.lat + t * dx - p.lat;
+  const py = a.lng + t * dy - p.lng;
+  return px * px + py * py;
+}
+
+/** Distancia mínima (grados) de un punto a la polilínea de una ruta. */
+function distanciaARuta(puntos: PuntoRuta[], posicion: { lat: number; lng: number }): number {
+  let mejor = Infinity;
+  for (let i = 0; i < puntos.length - 1; i++) {
+    const a = puntos[i];
+    const b = puntos[i + 1];
+    if (!a || !b) continue;
+    const d2 = distancia2AlSegmento(
+      posicion,
+      { lat: a.latitud, lng: a.longitud },
+      { lat: b.latitud, lng: b.longitud },
+    );
+    if (d2 < mejor) mejor = d2;
+  }
+  return Math.sqrt(mejor);
+}
+
+/**
+ * De las rutas candidatas, la que de verdad representa el trayecto del tren:
+ *  1. si alguna pasa por donde está el tren (≤ MARGEN), la que más paradas
+ *     tiene — así gana el trayecto completo sobre la pierna corta a la que el
+ *     feed a veces referencia el vehículo;
+ *  2. si ninguna pasa por ahí, la más cercana (mejor aproximación);
+ *  3. sin posición, la del tripId pedido.
+ */
+function elegirRuta(
+  rutas: RutaTripResponse[],
+  tripIdPedido: string,
+  posicion: { lat: number; lng: number } | null,
+): RutaTripResponse {
+  const pedida = rutas.find((r) => r.tripId === tripIdPedido);
+  const conPuntos = rutas.filter((r) => r.puntos.length >= 2);
+  const primera = conPuntos[0];
+  if (!primera) return pedida ?? { tripId: tripIdPedido, puntos: [] };
+  if (!posicion) return pedida && pedida.puntos.length >= 2 ? pedida : primera;
+
+  const pasanPorAqui = conPuntos.filter(
+    (r) => distanciaARuta(r.puntos, posicion) <= MARGEN_RUTA_GRADOS,
+  );
+  if (pasanPorAqui.length > 0) {
+    // A igualdad de paradas gana la pedida (va primera en la lista)
+    return pasanPorAqui.reduce((a, b) => (b.puntos.length > a.puntos.length ? b : a));
+  }
+  return conPuntos.reduce((a, b) =>
+    distanciaARuta(b.puntos, posicion) < distanciaARuta(a.puntos, posicion) ? b : a,
+  );
+}
+
 @Injectable()
 export class TrenesService {
   private readonly logger = new Logger(TrenesService.name);
@@ -456,10 +537,40 @@ export class TrenesService {
    * posiciones en vivo (que solo cubren lo que se ha visto mientras el mapa
    * estaba abierto): la ruta existe aunque el tren aún no se haya movido.
    * Consulta barata: PK [tripId, orden] + join con Estacion.
+   *
+   * Con `contexto` (número de tren + posición) se resuelve además el caso en
+   * el que el feed referencia al vehículo en una «pierna» que ya dejó atrás:
+   * Renfe publica el mismo servicio repartido en varios tripIds (el 18035
+   * sale como Jaén→Madrid completa, Mengíbar→Linares Y Linares→Vilches) y el
+   * VehiclePosition apunta a uno de ellos. Se recuperan todas las variantes
+   * del día por número de tren y se elige la que de verdad pasa por donde
+   * está el tren (si varias pasan, la más completa).
    */
-  async rutaTrip(tripId: string): Promise<RutaTripResponse> {
-    const [ruta] = await this.rutaTrips([tripId]);
-    return ruta ?? { tripId, puntos: [] };
+  async rutaTrip(tripId: string, contexto: ContextoRuta = {}): Promise<RutaTripResponse> {
+    const prisma = getPrisma();
+    const ids = new Set<string>([tripId]);
+    const posicion =
+      contexto.lat != null && contexto.lng != null
+        ? { lat: contexto.lat, lng: contexto.lng }
+        : null;
+
+    if (contexto.numeroTren && posicion) {
+      const hoy = new Date();
+      hoy.setUTCHours(0, 0, 0, 0);
+      const desde = new Date(hoy.getTime() - 24 * 3_600_000);
+      const hasta = new Date(hoy.getTime() + 24 * 3_600_000);
+      const variantes = await prisma.horarioTren.findMany({
+        where: { numeroTren: contexto.numeroTren, fecha: { gte: desde, lte: hasta } },
+        distinct: ['tripId'],
+        select: { tripId: true },
+      });
+      for (const variante of variantes) {
+        if (variante.tripId) ids.add(variante.tripId);
+      }
+    }
+
+    const rutas = await this.rutaTrips([...ids]);
+    return elegirRuta(rutas, tripId, posicion);
   }
 
   /**

@@ -1,7 +1,6 @@
 import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import type { RutasResponse } from '@mantirenfe/shared-types';
 import { EsPublico } from '../common/es-publico.decorator';
 import { TrenesService } from './trenes.service';
 
@@ -55,43 +54,30 @@ export class TrenesController {
     return this.trenesService.salidasEstacion(estacion, fecha);
   }
 
+  /**
+   * Ruta de un tren para el mapa. Con `numeroTren` + `lat`/`lng` se recuperan
+   * también las variantes del día (el feed publica el mismo servicio en
+   * varios tripIds) y se devuelve la que pasa por donde está el tren.
+   */
   @Get('ruta')
   @EsPublico()
   @Throttle({ default: { ttl: 10_000, limit: 30 } })
-  ruta(@Query('tripId') tripId?: string) {
+  ruta(
+    @Query('tripId') tripId?: string,
+    @Query('numeroTren') numeroTren?: string,
+    @Query('lat') lat?: string,
+    @Query('lng') lng?: string,
+  ) {
     if (!tripId) {
       throw new BadRequestException('Falta el parámetro tripId');
     }
-    return this.trenesService.rutaTrip(tripId);
-  }
-
-  /**
-   * Varias rutas de golpe, para el mapa: pinta el recorrido de todos los
-   * trenes visibles con UNA petición por lote en vez de una por tren (con
-   * ~455 trenes en el feed se pasaría del límite de rate de `ruta`).
-   *
-   * `tripIds` va en CSV. Los límites (150 ids de 200 caracteres como mucho)
-   * acotan la URL por debajo del tope de cabeceras de Node (~16 KB).
-   */
-  @Get('rutas')
-  @EsPublico()
-  @Throttle({ default: { ttl: 10_000, limit: 30 } })
-  async rutas(@Query('tripIds') tripIds?: string): Promise<RutasResponse> {
-    const ids = [
-      ...new Set(
-        (tripIds ?? '')
-          .split(',')
-          .map((id) => id.trim())
-          .filter(Boolean),
-      ),
-    ].slice(0, 150);
-    if (ids.length === 0) {
-      throw new BadRequestException('Falta el parámetro tripIds');
-    }
-    if (ids.some((id) => id.length > 200)) {
-      throw new BadRequestException('tripId demasiado largo');
-    }
-    return { rutas: await this.trenesService.rutaTrips(ids) };
+    const latNum = lat !== undefined && lat !== '' ? Number(lat) : NaN;
+    const lngNum = lng !== undefined && lng !== '' ? Number(lng) : NaN;
+    return this.trenesService.rutaTrip(tripId, {
+      numeroTren: numeroTren || null,
+      lat: Number.isFinite(latNum) ? latNum : null,
+      lng: Number.isFinite(lngNum) ? lngNum : null,
+    });
   }
 
   /**
