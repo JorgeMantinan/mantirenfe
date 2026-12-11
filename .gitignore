@@ -50,3 +50,7 @@ dump.rdb
 
 # Basura de la CLI de Expo cuando se ejecuta desde la raiz
 /app.json
+
+# Demo local (demo/ejecutar.ps1): logs, PIDs y clave del auth simulado
+demo/logs/
+demo/.clave-auth.json
