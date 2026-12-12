@@ -97,3 +97,26 @@
     color: hsl(var(--popover-foreground));
   }
 }
+
+/* -- Mapa a pantalla completa (bot�n de la tarjeta �Red ferroviaria�) -----
+   La tarjeta ocupa el viewport, la cabecera se queda arriba y el mapa
+   estira hasta abajo. Leaflet no se re-mide solo al cambiar el tama�o:
+   eso lo hace ReajustePantalla (mapa-leaflet.ts) con invalidateSize. */
+.tarjeta-mapa:fullscreen {
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  overflow: hidden;
+}
+
+.tarjeta-mapa:fullscreen .contenido-mapa {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tarjeta-mapa:fullscreen .contenido-mapa > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}

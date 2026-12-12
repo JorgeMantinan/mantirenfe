@@ -738,6 +738,8 @@ export const en: MismoArbol<Claves> = {
     sinCoincidencias: 'No trains match «{{filtro}}». Clear the filter to see them all.',
     redTitulo: 'Rail network',
     redDatos: 'Data: Renfe Operadora (open data CC-BY 4.0) · Map © OpenStreetMap',
+    pantallaCompleta: 'Fullscreen',
+    salirPantallaCompleta: 'Exit fullscreen',
     tren: 'Train',
     salida: 'Departure {{hora}}',
     llegada: ' · Arrival {{hora}}',

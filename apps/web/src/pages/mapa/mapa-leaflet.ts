@@ -27,6 +27,29 @@ export function PanelLineas({ nombre }: { nombre: string }) {
   return null;
 }
 
+/**
+ * Re-mide el mapa cuando la tarjeta entra o sale de pantalla completa:
+ * Leaflet proyecta con el tamaño que tenía al montar y sin este invalidateSize
+ * se queda dibujado en una esquina. Se espera150 ms a que el navegador haya
+ * terminado de redimensionar.
+ */
+export function ReajustePantalla() {
+  const map = useMap();
+  useEffect(() => {
+    let temporizador: ReturnType<typeof setTimeout> | undefined;
+    const reajustar = () => {
+      clearTimeout(temporizador);
+      temporizador = setTimeout(() => map.invalidateSize(), 150);
+    };
+    document.addEventListener('fullscreenchange', reajustar);
+    return () => {
+      document.removeEventListener('fullscreenchange', reajustar);
+      clearTimeout(temporizador);
+    };
+  }, [map]);
+  return null;
+}
+
 /** Vuelve a medir el mapa cuando llegan posiciones (puede estar oculto al montar). */
 export function Actualizador({ posiciones }: { posiciones: PosicionTrenResponse[] }) {
   const map = useMap();

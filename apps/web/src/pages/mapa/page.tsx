@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from 'next-themes';
-import { CircleDot, RefreshCw, Search } from 'lucide-react';
+import { CircleDot, Maximize2, Minimize2, RefreshCw, Search } from 'lucide-react';
 import type { PathOptions } from 'leaflet';
 import { useLocation } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -527,6 +527,24 @@ export function PaginaMapa() {
   // Tiles según el tema (CARTO Positron / Dark Matter). VITE_TILES_URL manda
   // si está definida, como hasta ahora.
   const { resolvedTheme } = useTheme();
+
+  // Pantalla completa de la tarjeta del mapa con la Fullscreen API del
+  // navegador (ESC sale). Al cambiar el tamaño Leaflet no se re-mide solo:
+  // lo hace ReajustePantalla escuchando `fullscreenchange`.
+  const tarjetaRef = useRef<HTMLDivElement>(null);
+  const [pantallaCompleta, setPantallaCompleta] = useState(false);
+  useEffect(() => {
+    const cambio = () => setPantallaCompleta(document.fullscreenElement === tarjetaRef.current);
+    document.addEventListener('fullscreenchange', cambio);
+    return () => document.removeEventListener('fullscreenchange', cambio);
+  }, []);
+  const alternarPantallaCompleta = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      void tarjetaRef.current?.requestFullscreen().catch(() => undefined);
+    }
+  }, []);
   const tiles = useMemo(() => {
     const propio = import.meta.env.VITE_TILES_URL as string | undefined;
     if (propio) {
@@ -847,14 +865,30 @@ export function PaginaMapa() {
         <p className="text-sm text-muted-foreground">{t('mapa.sinCoincidencias', { filtro })}</p>
       )}
 
-      <Card className="overflow-hidden">
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <CircleDot className="h-4 w-4 text-primary" aria-hidden="true" /> {t('mapa.redTitulo')}
-          </CardTitle>
-          <CardDescription>{t('mapa.redDatos')}</CardDescription>
+      <Card ref={tarjetaRef} className="tarjeta-mapa overflow-hidden">
+        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-2">
+          <div className="space-y-1.5">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <CircleDot className="h-4 w-4 text-primary" aria-hidden="true" />{' '}
+              {t('mapa.redTitulo')}
+            </CardTitle>
+            <CardDescription>{t('mapa.redDatos')}</CardDescription>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0 whitespace-nowrap"
+            onClick={alternarPantallaCompleta}
+          >
+            {pantallaCompleta ? (
+              <Minimize2 className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="h-4 w-4" aria-hidden="true" />
+            )}
+            {pantallaCompleta ? t('mapa.salirPantallaCompleta') : t('mapa.pantallaCompleta')}
+          </Button>
         </CardHeader>
-        <CardContent className="p-0">
+        <CardContent className="contenido-mapa p-0">
           {cargando && trenes === null ? (
             <Skeleton className={`${ALTURA_MAPA} w-full rounded-none`} />
           ) : leaflet === null ? (
@@ -864,9 +898,16 @@ export function PaginaMapa() {
             <leaflet.MapContainer
               center={CENTRO_ESPANIA}
               zoom={6}
-              className={embebido ? 'h-[calc(100vh-15rem)] min-h-[320px] w-full' : ALTURA_MAPA}
+              className={
+                pantallaCompleta
+                  ? 'h-full w-full'
+                  : embebido
+                    ? 'h-[calc(100vh-15rem)] min-h-[320px] w-full'
+                    : ALTURA_MAPA
+              }
               scrollWheelZoom
             >
+              <leaflet.ReajustePantalla />
               <leaflet.PanelLineas nombre={PANEL_LINEAS} />
               <leaflet.TileLayer attribution={tiles.attribution} url={tiles.url} />
               <leaflet.Actualizador posiciones={trenes ?? []} />

@@ -741,6 +741,8 @@ export const es = {
     sinCoincidencias: 'Ningún tren coincide con «{{filtro}}». Borra el filtro para verlos todos.',
     redTitulo: 'Red ferroviaria',
     redDatos: 'Datos: Renfe Operadora (open data CC-BY 4.0) · Cartografía © OpenStreetMap',
+    pantallaCompleta: 'Pantalla completa',
+    salirPantallaCompleta: 'Salir de pantalla completa',
     tren: 'Tren',
     salida: 'Salida {{hora}}',
     llegada: ' · Llegada {{hora}}',
