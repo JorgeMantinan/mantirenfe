@@ -99,9 +99,24 @@ if ("$bdExiste".Trim() -ne '1') {
 }
 Write-Host 'PostgreSQL (5433) y Redis (6379) OK'
 
+# Los contenedores tardan unos segundos en aceptar conexiones
+$tPg = 0
+while ($tPg -lt 30) {
+  $listo = docker exec manti-postgres pg_isready -U manti
+  if ("$listo" -match 'accepting connections') { break }
+  Start-Sleep 2; $tPg += 2
+}
+
 # ── Esquema (idempotente) ─────────────────────────────────────────────────
 Write-Host 'Aplicando el esquema Prisma...'
-pnpm --filter @mantirenfe/database db:push 2>&1 | Out-Null
+# cmd /c en vez de redirecciones de PowerShell: con $ErrorActionPreference =
+# 'Stop', el stderr de un comando nativo (aquí pnpm) lanza NativeCommandError
+# y mataba el script aunque se redirigiera con 2>&1.
+$salidaDbPush = cmd /c 'pnpm --filter @mantirenfe/database db:push 2>&1'
+if ($LASTEXITCODE -ne 0) {
+  Write-Host 'AVISO: db:push devolvió error:'
+  $salidaDbPush | Select-Object -Last 8 | ForEach-Object { Write-Host "  $_" }
+}
 
 if ($Inicial) {
   Write-Host ''
