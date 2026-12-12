@@ -7,11 +7,19 @@ dotenv.config({ path: '../../.env' });
  * Auditoría + corrección de privilegios del schema public.
  * Uso: pnpm --filter @mantirenfe/database db:audit
  *
- * - Revoca a anon/authenticated/service_role el acceso a todas las tablas,
- *   secuencias y (a anon) functions del schema public: la app no usa PostgREST,
- *   solo el rol mantirenfe_app vía Prisma.
+ * - Revoca a anon/authenticated/service_role (y a PUBLIC, que es como se
+ *   heredan los EXECUTE por defecto) el acceso a todas las tablas, secuencias
+ *   y functions del schema public: la app no usa PostgREST, solo el rol
+ *   mantirenfe_app vía Prisma. Sin el revoke a PUBLIC los avisos del Security
+ *   Advisor de Supabase («rls_auto_enable callable by anon/authenticated»)
+ *   vuelven a aparecer aunque se revoque a los roles uno a uno.
  * - Garantiza RLS + policy `app_dml` para mantirenfe_app en TODAS las tablas
  *   (nunca desactiva el RLS: eso rompería el endurecimiento de seguridad).
+ *   Excepción: `_prisma_migrations` (la toca solo postgres/migrate, que
+ *   salta el RLS por ser dueña) se queda SIN RLS para no dejar la tabla con
+ *   RLS activo y sin policies — que es justo lo que avisa el advisor.
+ * - Mueve la extensión pg_repack fuera de public (aviso «Extension in
+ *   Public»): no la usa ninguna consulta, solo serviría a mano.
  * - Comprueba que mantirenfe_app es un rol restringido (sin super/bypassrls).
  *
  * Nota: los default privileges heredados de supabase_admin no se pueden alterar
@@ -40,7 +48,10 @@ async function main() {
   const revocaciones = [
     ['ALL ON ALL TABLES IN SCHEMA public', 'anon, authenticated, service_role'],
     ['ALL ON ALL SEQUENCES IN SCHEMA public', 'anon, authenticated, service_role'],
-    ['ALL ON ALL FUNCTIONS IN SCHEMA public', 'anon'],
+    // PUBLIC va también: los EXECUTE de las functions se otorgan a PUBLIC por
+    // defecto, y revoar solo a los roles no quita el acceso heredado (por eso
+    // el Security Advisor seguía marcando rls_auto_enable pese al revoke diario).
+    ['ALL ON ALL FUNCTIONS IN SCHEMA public', 'anon, authenticated, service_role, PUBLIC'],
   ] as const;
 
   for (const [que, quien] of revocaciones) {
@@ -49,6 +60,38 @@ async function main() {
     } catch (e) {
       problemas.push(`Revocar ${que} de ${quien}: ${String(e).slice(0, 120)}`);
     }
+  }
+
+  // La app (rol mantirenfe_app) conserva execute por si alguna consulta llega
+  // a necesitar una function del schema public.
+  try {
+    await prisma.$executeRawUnsafe(
+      'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO mantirenfe_app',
+    );
+  } catch (e) {
+    problemas.push(`Grant de functions a mantirenfe_app: ${String(e).slice(0, 120)}`);
+  }
+
+  // pg_repack (instalada desde el dashboard, no la usa ninguna consulta):
+  // fuera de public para que el advisor deje de marcar «Extension in Public».
+  try {
+    await prisma.$executeRawUnsafe('ALTER EXTENSION pg_repack SET SCHEMA extensions');
+    console.log('Extensión pg_repack movida a extensions');
+  } catch {
+    // No instalada o ya movida: nada que hacer
+  }
+
+  // `_prisma_migrations`: RLS activo (event trigger de Supabase) pero sin
+  // policies — la tabla la toca solo postgres/migrate, que salta el RLS por
+  // ser la dueña. Se desactiva aquí para que el advisor deje de avisar; este
+  // script no la vuelve a tocar (está excluida del bucle de policies) y el
+  // RLS de las demás tablas no se toca.
+  try {
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE public._prisma_migrations DISABLE ROW LEVEL SECURITY',
+    );
+  } catch (e) {
+    problemas.push(`Quitar RLS de _prisma_migrations: ${String(e).slice(0, 120)}`);
   }
 
   // NUNCA se desactiva el RLS (desactivarlo deshacía db:seguridad: era un fallo
