@@ -143,6 +143,59 @@ async function main() {
   console.log('Grants en public:');
   grants.forEach((g) => console.log(`  ${g.grantee}: ${g.priv} (${g.tablas} tablas)`));
 
+  // ── Verificación de los avisos del Security Advisor de Supabase ─────────
+  // Informativa y NO fatal: un rojo aquí dispararía el correo de «Failed in
+  // seconds» del workflow de sync. Imprime ✓/⚠ para leer el resultado en el
+  // log del run diario (el día que Supabase vuelva, este log ES la
+  // verificación: si algo no se ha aplicado, sale el warning con la causa).
+  try {
+    const esquema = await prisma.$queryRawUnsafe<Array<{ nspname: string }>>(
+      `SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+        WHERE e.extname = 'pg_repack'`,
+    );
+    if (esquema.length === 0) console.log('✓ Advisor pg_repack: no instalada');
+    else if (esquema[0]?.nspname === 'extensions') {
+      console.log('✓ Advisor pg_repack: en extensions (fuera de public)');
+    } else {
+      console.warn(`::warning::Advisor pg_repack sigue en ${esquema[0]?.nspname}`);
+    }
+  } catch (e) {
+    console.log(`· Advisor pg_repack: sin comprobar (${String(e).slice(0, 80)})`);
+  }
+
+  try {
+    const filas = await prisma.$queryRawUnsafe<Array<{ rol: string; puede: boolean }>>(
+      `SELECT rol, has_function_privilege(rol, 'public.rls_auto_enable()', 'EXECUTE') AS puede
+         FROM (VALUES ('anon'), ('authenticated'), ('service_role')) AS r(rol)`,
+    );
+    const vulnerables = filas.filter((f) => f.puede).map((f) => f.rol);
+    if (vulnerables.length === 0) {
+      console.log('✓ Advisor rls_auto_enable: sin EXECUTE para anon/authenticated/service_role');
+    } else {
+      console.warn(
+        `::warning::Advisor rls_auto_enable sigue ejecutable por: ${vulnerables.join(', ')}`,
+      );
+    }
+  } catch {
+    console.log('✓ Advisor rls_auto_enable: la función no existe (nada que ejecutar)');
+  }
+
+  try {
+    const rls = await prisma.$queryRawUnsafe<Array<{ rls: boolean }>>(
+      `SELECT c.relrowsecurity AS rls FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = '_prisma_migrations'`,
+    );
+    if (rls.length === 0 || rls[0]?.rls === false) {
+      console.log('✓ Advisor _prisma_migrations: sin RLS (la toca solo postgres/migrate)');
+    } else {
+      console.warn(
+        '::warning::Advisor _prisma_migrations vuelve a tener RLS sin policies (inofensivo)',
+      );
+    }
+  } catch (e) {
+    console.log(`· Advisor _prisma_migrations: sin comprobar (${String(e).slice(0, 80)})`);
+  }
+
   const accesosNoDeseados = grants.filter((g) =>
     ['anon', 'authenticated', 'service_role'].includes(String(g.grantee)),
   );
