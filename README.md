@@ -1,8 +1,26 @@
 # MantiRenfe
 
+> 🇬🇧 [English](README.en.md) · 🇪🇸 Español
+
 [![CI](https://github.com/JorgeMantinan/mantirenfe/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JorgeMantinan/mantirenfe/actions/workflows/ci.yml)
+[![Vercel](https://img.shields.io/badge/Vercel-mantirenfe-000000?logo=vercel&logoColor=white)](https://mantirenfe.vercel.app)
+[![Render](https://img.shields.io/badge/Render-mantirenfe-46E3B7?logo=render&logoColor=white)](https://mantirenfe.onrender.com)
 
 Sistema de alertas sobre la red ferroviaria española: vigila disponibilidad de asientos, retrasos, supresiones e incidencias de trenes de Renfe (y comparativa multioperador con OUIGO) y avisa por notificación push o email cuando ocurre algo relevante en el tren o la ruta que te interesa. Caso de uso: se libera un asiento en el tren que querías y recibes el aviso a tiempo para cambiar de billete.
+
+## Comandos rápidos
+
+| Comando                                | Qué hace                                             |
+| -------------------------------------- | ---------------------------------------------------- |
+| `pnpm dev`                             | api (:3000) + web (:5173) + worker en local (turbo)  |
+| `pnpm test`                            | tests unitarios de api, web, worker y mobile (turbo) |
+| `pnpm lint`                            | ESLint de todos los paquetes (turbo)                 |
+| `pnpm typecheck`                       | TypeScript check de todos los paquetes (turbo)       |
+| `pnpm db:generate`                     | regenera el cliente Prisma                           |
+| `pnpm db:migrate`                      | aplica las migraciones de Prisma                     |
+| `pnpm --filter=@mantirenfe/mobile dev` | app móvil: `expo start`                              |
+
+(Setup completo y variables en «Puesta en marcha» más abajo.)
 
 ## Características
 
@@ -32,7 +50,7 @@ Sistema de alertas sobre la red ferroviaria española: vigila disponibilidad de 
 | Monorepo         | Turborepo + pnpm (`apps/api`, `apps/web`, `apps/mobile`, `apps/worker`, `packages/database`, `packages/shared-types`, `packages/venta`)                                                         |
 | Testing          | Vitest (unit) + Playwright (E2E de humo contra producción)                                                                                                                                      |
 | CI/CD            | GitHub Actions: `ci.yml` (lint+typecheck+test+build), `worker.yml` (tareas programadas), `e2e.yml`, `sync-gtfs.yml`, `backup.yml`                                                               |
-| Infraestructura  | Docker multi-stage por servicio + `docker-compose` local (postgres, redis, api, worker, web), Husky + commitlint                                                                                |
+| Infraestructura  | Docker multi-stage por servicio + `docker-compose` local (postgres, redis, api, worker, web), Husky + commitlint + Prettier (lint-staged)                                                       |
 
 ## Estructura
 
@@ -118,12 +136,35 @@ Definidas en `.env.example` (copiar a `.env` en la raíz). Variables principales
 
 ## Despliegue
 
-- Web: Vercel ([mantirenfe.vercel.app](https://mantirenfe.vercel.app)), build con `pnpm turbo build --filter=@mantirenfe/web` (`vercel.json`); las llamadas `/api` se reescriben a la API en Render. El build **prerenderiza** las páginas públicas (ver «SEO y AdSense»).
-- API: Render (`render.yaml`, servicio Docker con health check `/api/health`); duerme tras 15 min sin tráfico (plan free).
-- **Worker: GitHub Actions** (`.github/workflows/worker.yml`, repo público = gratis e ilimitado): proceso efímero por tarea — barrido/incidencias/suprimidos/snapshot cada 5 min, digest a las 06:00 UTC, resumen semanal el lunes y poda a las 04:00 UTC. Sustituyó al servicio `mantirenfe-worker` 24/7 de Render (744 h/mes de las 750 h free del workspace). Secrets del repo: `BACKUP_DATABASE_URL` (como `DATABASE_URL`), `VAPID_*` y —opcional para email— `SMTP_*`/`EMAIL_DESDE` (sin ellos los correos quedan desactivados). Cada tarea va envuelta en `.github/scripts/reintentar.sh` (3 intentos con espera): de madrugada el pooler de Supabase falla de forma transitoria (_Can't reach database server_ / _EAUTHQUERY timed out_) y sin reintentos se perdía la tirada entera con el aviso «Failed in N seconds».
-- Base de datos: Supabase; Redis en la nube (Upstash/Render) — solo para la API/local; el worker en Actions ya no usa Redis.
-- Sync diario de GTFS y backup semanal de BD: GitHub Actions programados (`sync-gtfs.yml`, `backup.yml`).
+Dónde vive cada pieza y quién la despliega:
+
+| Pieza             | Dónde vive                                                      | Quién la despliega (y cómo)                                                                         |
+| ----------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Web**           | Vercel ([mantirenfe.vercel.app](https://mantirenfe.vercel.app)) | Vercel, en cada push a `main` (`vercel.json`: build `pnpm turbo build --filter=@mantirenfe/web`)    |
+| **API**           | Render (`render.yaml`, contenedor Docker)                       | Render Blueprint, auto-despliegue del repo (health check `/api/health`)                             |
+| **Worker**        | GitHub Actions (`.github/workflows/worker.yml`)                 | Actions: proceso efímero por tarea, barrido cada 5 min (repo público = gratis e ilimitado)          |
+| **Base de datos** | Supabase (PostgreSQL)                                           | Migraciones locales con `pnpm db:migrate`; Redis en la nube (Upstash/Render) solo para la API/local |
+| **Sync GTFS**     | GitHub Actions (`.github/workflows/sync-gtfs.yml`)              | Actions programado: sync diario del GTFS                                                            |
+| **Backups**       | GitHub Actions (`.github/workflows/backup.yml`)                 | Actions programado: backup semanal de la BD                                                         |
+| **E2E**           | GitHub Actions (`.github/workflows/e2e.yml`)                    | Actions programado: humo contra producción (ver «Tests»)                                            |
+
+### Web
+
+- Vercel ([mantirenfe.vercel.app](https://mantirenfe.vercel.app)), build con `pnpm turbo build --filter=@mantirenfe/web` (`vercel.json`); las llamadas `/api` se reescriben a la API en Render. El build **prerenderiza** las páginas públicas (ver «SEO y AdSense»).
 - Refresco diario de la web (opcional): `rebuild-web.yml` dispara el _deploy hook_ de Vercel si existe el secret `VERCEL_DEPLOY_HOOK`, para que las fechas del HTML prerenderizado («primeras salidas de hoy») no se queden anticuadas.
+
+### API
+
+- Render (`render.yaml`, servicio Docker con health check `/api/health`); duerme tras 15 min sin tráfico (plan free).
+
+### Worker
+
+- **GitHub Actions** (`.github/workflows/worker.yml`, repo público = gratis e ilimitado): proceso efímero por tarea — barrido/incidencias/suprimidos/snapshot cada 5 min, digest a las 06:00 UTC, resumen semanal el lunes y poda a las 04:00 UTC. Sustituyó al servicio `mantirenfe-worker` 24/7 de Render (744 h/mes de las 750 h free del workspace). Secrets del repo: `BACKUP_DATABASE_URL` (como `DATABASE_URL`), `VAPID_*` y —opcional para email— `SMTP_*`/`EMAIL_DESDE` (sin ellos los correos quedan desactivados). Cada tarea va envuelta en `.github/scripts/reintentar.sh` (3 intentos con espera): de madrugada el pooler de Supabase falla de forma transitoria (_Can't reach database server_ / _EAUTHQUERY timed out_) y sin reintentos se perdía la tirada entera con el aviso «Failed in N seconds».
+
+### Base de datos
+
+- Supabase; Redis en la nube (Upstash/Render) — solo para la API/local; el worker en Actions ya no usa Redis.
+- Sync diario de GTFS y backup semanal de BD: GitHub Actions programados (`sync-gtfs.yml`, `backup.yml`).
 
 ### SEO y AdSense
 
