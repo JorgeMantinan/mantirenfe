@@ -10,13 +10,12 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Logo } from '@/components/layout/Logo';
 import { SelectorIdioma } from '@/components/SelectorIdioma';
-import { GoogleIcon, MicrosoftIcon } from '@/components/ui/marcas-svg';
+import { GoogleIcon } from '@/components/ui/marcas-svg';
 import { errorAuth } from '@/i18n/errores-auth';
 
 export function PaginaRegistro() {
   const { t } = useTranslation();
-  const { registrarse, entrarConGoogle, entrarConMicrosoft, user, cargando, authConfigurada } =
-    useAuth();
+  const { registrarse, entrarConGoogle, user, cargando, authConfigurada } = useAuth();
   const [nombre, setNombre] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -54,10 +53,9 @@ export function PaginaRegistro() {
     }
   };
 
-  const oauth = async (proveedor: 'google' | 'microsoft') => {
+  const entrarGoogle = async () => {
     try {
-      if (proveedor === 'google') await entrarConGoogle();
-      else await entrarConMicrosoft();
+      await entrarConGoogle();
     } catch (error) {
       toast.error(error instanceof Error ? errorAuth(error.message) : t('login.errorProveedor'));
     }
@@ -86,11 +84,8 @@ export function PaginaRegistro() {
           ) : (
             <>
               <div className="grid gap-2">
-                <Button variant="outline" onClick={() => void oauth('google')}>
+                <Button variant="outline" onClick={() => void entrarGoogle()}>
                   <GoogleIcon /> {t('registro.google')}
-                </Button>
-                <Button variant="outline" onClick={() => void oauth('microsoft')}>
-                  <MicrosoftIcon /> {t('registro.microsoft')}
                 </Button>
               </div>
               <div className="relative">

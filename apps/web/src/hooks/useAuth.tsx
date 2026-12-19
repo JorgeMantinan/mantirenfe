@@ -35,7 +35,6 @@ interface AuthContextValue {
   entrar: (email: string, password: string) => Promise<void>;
   registrarse: (email: string, password: string, nombre: string) => Promise<boolean>;
   entrarConGoogle: () => Promise<void>;
-  entrarConMicrosoft: () => Promise<void>;
   salir: () => Promise<void>;
 }
 
@@ -179,18 +178,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw new Error(error.message);
   }, []);
 
-  const entrarConMicrosoft = useCallback(async () => {
-    if (!supabase) throw new Error(i18n.t('errores.authNoConfig'));
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'azure',
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-        scopes: 'email',
-      },
-    });
-    if (error) throw new Error(error.message);
-  }, []);
-
   const salir = useCallback(async () => {
     // El estado se limpia YA: el cierre no depende de que llegue la petición
     setSession(null);
@@ -219,21 +206,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       entrar,
       registrarse,
       entrarConGoogle,
-      entrarConMicrosoft,
       salir,
     }),
-    [
-      user,
-      session,
-      cargando,
-      fuente,
-      recargarSesion,
-      entrar,
-      registrarse,
-      entrarConGoogle,
-      entrarConMicrosoft,
-      salir,
-    ],
+    [user, session, cargando, fuente, recargarSesion, entrar, registrarse, entrarConGoogle, salir],
   );
 
   return <AuthContext.Provider value={valor}>{children}</AuthContext.Provider>;

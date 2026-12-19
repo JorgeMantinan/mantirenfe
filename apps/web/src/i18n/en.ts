@@ -376,9 +376,8 @@ export const en: MismoArbol<Claves> = {
     configEntre: ' and ',
     configMedio: ' in the file ',
     configDespues:
-      '. Create the project in Supabase and enable the Google / Microsoft providers in Authentication → Providers.',
+      '. Create the project in Supabase and enable the Google provider in Authentication → Providers.',
     google: 'Continue with Google',
-    microsoft: 'Continue with Outlook / Microsoft',
     oEmail: 'or with email',
     enviando: 'Signing in...',
     entrar: 'Sign in',
@@ -397,7 +396,6 @@ export const en: MismoArbol<Claves> = {
     configAntes: 'Set up Supabase in ',
     configDespues: ' to enable sign-ups.',
     google: 'Sign up with Google',
-    microsoft: 'Sign up with Outlook',
     nombre: 'Name',
     nombrePlaceholder: 'Alex Traveller',
     repetir: 'Confirm password',

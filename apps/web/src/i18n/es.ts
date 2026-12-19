@@ -376,9 +376,8 @@ export const es = {
     configEntre: ' y ',
     configMedio: ' en el archivo ',
     configDespues:
-      '. Crea el proyecto en Supabase y habilita los proveedores Google / Microsoft en Authentication → Providers.',
+      '. Crea el proyecto en Supabase y habilita el proveedor Google en Authentication → Providers.',
     google: 'Continuar con Google',
-    microsoft: 'Continuar con Outlook / Microsoft',
     oEmail: 'o con email',
     enviando: 'Entrando...',
     entrar: 'Iniciar sesión',
@@ -397,7 +396,6 @@ export const es = {
     configAntes: 'Configura Supabase en ',
     configDespues: ' para habilitar el registro.',
     google: 'Registrarme con Google',
-    microsoft: 'Registrarme con Outlook',
     nombre: 'Nombre',
     nombrePlaceholder: 'Ana Viajera',
     repetir: 'Repetir contraseña',
