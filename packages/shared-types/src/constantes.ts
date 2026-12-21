@@ -32,17 +32,17 @@ export const TITULO_APP = 'MantiRenfe';
 /**
  * Días hacia delante que guarda el sync GTFS (`GTFS_DIAS_VENTANA`).
  *
- * Con 45 (ventana de 52 días: 7 de historial + 45) `ParadaHorario` pesaba
- * 538 MB — el 80 % de la base entera y por encima de los 500 MB del plan
- * Free de Supabase. Bajarlo a 25 deja la BD en torno a 430 MB, dentro del
- * límite, con un coste: las alertas y los horarios solo llegan 32 días
- * (7 + 25) por delante. La web limita la fecha del formulario con
- * `fechaMaximaAlerta` y la API la valida, para que nadie cree una alerta
- * que no se pueda sondear.
+ * Historial: con45 (ventana de52 días) `ParadaHorario` pesaba538 MB — el80 %
+ * de la base y por encima de los500 MB del plan Free. Bajarlo a25 lo dejó en
+ * ~430 MB; con455/500 MB y la marcha a un Postgres free de0,5 GB (Neon), se
+ * baja a14 → ventana total de21 días (7 de historial +14). Coste: las alertas
+ * y los horarios solo llegan14 días por delante. La web limita la fecha del
+ * formulario con `fechaMaximaAlerta` y la API la valida, para que nadie cree
+ * una alerta que no se pueda sondear.
  *
  * ÚNICA fuente de verdad: sync (por defecto), API (validación) y formulario.
  */
-export const VENTANA_GTFS_DIAS = 25;
+export const VENTANA_GTFS_DIAS = 14;
 
 /**
  * Fecha máxima ('YYYY-MM-DD') que puede llevar una alerta: hoy peninsular +
