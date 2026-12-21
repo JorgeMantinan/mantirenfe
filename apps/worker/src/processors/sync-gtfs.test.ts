@@ -201,6 +201,17 @@ const { prismaMock, store } = vi.hoisted(() => {
         store.paradas = store.paradas.filter((p) => !args.where.tripId.in.includes(p.tripId));
         return { count: antes - store.paradas.length };
       },
+      // Cuántas paradas tiene ya cada viaje: el sync lo usa para no reenviar
+      // viajes completos (contarParadasExistentes).
+      groupBy: async (args: { where: { tripId: { in: string[] } }; _count: { _all: boolean } }) => {
+        const cuentas = new Map<string, number>();
+        for (const p of store.paradas) {
+          if (args.where.tripId.in.includes(p.tripId)) {
+            cuentas.set(p.tripId, (cuentas.get(p.tripId) ?? 0) + 1);
+          }
+        }
+        return [...cuentas].map(([tripId, n]) => ({ tripId, _count: { _all: n } }));
+      },
     },
     forma: {
       findMany: async () => [...store.formas].map(([id, f]) => ({ id, hash: f.hash })),
@@ -568,6 +579,33 @@ describe('sincronizarHorarios: filtro y limpieza de ParadaHorario', () => {
     expect(insertados.has('T2-VENCIDO')).toBe(false);
     expect(insertados.has('T3-SOLO-STOP-TIMES')).toBe(false);
     expect(insertados.has('T4-UNA-PARADA')).toBe(false);
+  });
+
+  it('no reenvía viajes que ya están completos en la BD', async () => {
+    await sincronizarFeedHuerfanos();
+    const tiradas = store.paradasCreateMany.length;
+
+    // Segunda tirada con la BD ya poblada: no se manda ni un lote. Antes se
+    // reenviaba el feed entero cada día (~1,59 M de filas) para insertar
+    // ~73 k: el resto eran sondeos de «¿ya existe?» contra el pooler.
+    await sincronizarHorarios(logger);
+    expect(store.paradasCreateMany.length).toBe(tiradas);
+  });
+
+  it('reenvía un viaje incompleto: repara solo los volcados a medias', async () => {
+    // Parada heredada de un volcado a medias: T1 tiene solo1 de sus2 filas
+    store.paradas.push({
+      tripId: 'T1-2026-09-29',
+      orden: 1,
+      estacionId: '17000',
+      llegadaMin: 480,
+      salidaMin: 480,
+    });
+    await sincronizarFeedHuerfanos();
+
+    // No cuadra (1 < 2) → se reenvía entero y las dos filas quedan guardadas
+    expect(store.paradasCreateMany.flat()).toContain('T1-2026-09-29');
+    expect(store.paradas.filter((p) => p.tripId === 'T1-2026-09-29')).toHaveLength(2);
   });
 
   it('retira como huérfanas las paradas de un trip sin ninguna fila en HorarioTren', async () => {

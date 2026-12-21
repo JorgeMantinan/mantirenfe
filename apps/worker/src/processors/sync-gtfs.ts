@@ -1023,6 +1023,30 @@ async function sincronizarFormas(
   }
 }
 
+/**
+ * Cuántas paradas tiene ya guardadas cada viaje (GROUP BY por trozos sobre la
+ * PK [tripId, orden]):10.000 ids por consulta, muy por debajo del límite de
+ *65.535 parámetros de PG. Sirve para no reenviar viajes que ya están
+ * completos en la BD.
+ */
+async function contarParadasExistentes(
+  cliente: ClientePrisma,
+  tripIds: string[],
+): Promise<Map<string, number>> {
+  const cuentas = new Map<string, number>();
+  const TAM = 10_000;
+  for (let i = 0; i < tripIds.length; i += TAM) {
+    const trozo = tripIds.slice(i, i + TAM);
+    const filas = await cliente.paradaHorario.groupBy({
+      by: ['tripId'],
+      where: { tripId: { in: trozo } },
+      _count: { _all: true },
+    });
+    for (const fila of filas) cuentas.set(fila.tripId, fila._count._all);
+  }
+  return cuentas;
+}
+
 export async function sincronizarHorarios(logger: Logger): Promise<number> {
   const prisma = getPrisma();
   // "Hoy" en el reloj peninsular (el mismo con el que se guardan las fechas
@@ -1031,7 +1055,7 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
   const desde = new Date(hoy);
   desde.setUTCDate(desde.getUTCDate() - 7);
   const hasta = new Date(hoy);
-  // Ventana hacia delante (`VENTANA_GTFS_DIAS`, 25 d): ver la constante para
+  // Ventana hacia delante (`VENTANA_GTFS_DIAS`,14 d): ver la constante para
   // el porqué — con 45 el sync dejaba ParadaHorario en 538 MB y la BD entera
   // por encima de los 500 MB del plan Free de Supabase.
   const ventana = Number(process.env.GTFS_DIAS_VENTANA ?? VENTANA_GTFS_DIAS);
@@ -1113,6 +1137,8 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
     let sinTripsTxt = 0;
     /** Paradas descartadas por circular fuera de la ventana (huérfanas seguras). */
     let sinVentana = 0;
+    /** Paradas no enviadas porque el viaje ya está completo en la BD. */
+    let yaEnBd = 0;
     let iTrip = -1;
     let iStop = -1;
     let iSeq = -1;
@@ -1120,17 +1146,46 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
     let iDep = -1;
 
     /**
-     * Escribe las paradas bufferizadas del feed y deja constancia de cuánto
-     * se tarda en la BD. Se trocea en lotes de `TAM_LOTE_PARADAS` (límite de
-     * parámetros de PG) y solo se meten las de viajes con fila en
-     * `HorarioTren` (`tripsConHorario`): el resto no serviría para ningún
-     * cruce y la limpieza las retiraría como huérfanas.
+     * Escribe las paradas bufferizadas del feed. ANTES de mandar nada se
+     * pregunta a la BD cuántas paradas tiene ya cada viaje: los viajes
+     * completos se saltan. Hasta ahora se reenviaba el feed entero cada día
+     * (~1,59 M de filas de las que solo ~73 k eran nuevas): el createMany se
+     * pasaba la tirada comprobando «¿ya existe?» fila a fila a través del
+     * pooler, y por la red iban ~150 MB de INSERT. Los viajes incompletos
+     * (volcado a medias de un run anterior) no cuadran y se reenvían: eso los
+     * repara solo, sin mantener estado.
      */
     const vaciarLoteParadas = async () => {
+      if (loteParadas.length === 0) return;
+      const enFeed = new Map<string, number>();
+      for (const p of loteParadas) {
+        if (!tripsConHorario.has(p.tripId)) continue;
+        enFeed.set(p.tripId, (enFeed.get(p.tripId) ?? 0) + 1);
+      }
+      let enBd = new Map<string, number>();
+      try {
+        enBd = await contarParadasExistentes(prisma, [...enFeed.keys()]);
+      } catch (error) {
+        // Sin la cuenta no se salta nada: se envía todo el feed (como hasta
+        // ahora) y el próximo run vuelve a intentarlo.
+        logger.warn(
+          { err: error },
+          'No se pudieron contar las paradas existentes; se reenvía todo',
+        );
+      }
       while (loteParadas.length > 0 && !errorParadas) {
         const lote = loteParadas.splice(0, TAM_LOTE_PARADAS);
-        const validas = lote.filter((p) => tripsConHorario.has(p.tripId));
-        sinHorario += lote.length - validas.length;
+        const validas = lote.filter((p) => {
+          if (!tripsConHorario.has(p.tripId)) {
+            sinHorario++;
+            return false;
+          }
+          if ((enBd.get(p.tripId) ?? 0) >= (enFeed.get(p.tripId) ?? 0)) {
+            yaEnBd++;
+            return false;
+          }
+          return true;
+        });
         if (validas.length === 0) continue;
         const inicio = Date.now();
         try {
@@ -1438,6 +1493,7 @@ export async function sincronizarHorarios(logger: Logger): Promise<number> {
         insertados,
         paradas: insertadasParadas,
         sinHorario,
+        yaEnBD: yaEnBd,
         msParadas,
         ms: Date.now() - inicioFeed,
         mb: memoriaMb(),
