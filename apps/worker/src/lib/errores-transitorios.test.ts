@@ -24,6 +24,17 @@ describe('esIndisponibilidadDeBaseDeDatos', () => {
     expect(esIndisponibilidadDeBaseDeDatos(new Error("Can't reach database server"))).toBe(true);
   });
 
+  it('reconoce el fallo de secreto del pooler (EAUTHQUERY)', () => {
+    // Réplica del25/12/2026: el pooler no pudo validar su secreto con la
+    // instancia restringida y la tirada salió en rojo (correo de Failed).
+    expect(
+      esIndisponibilidadDeBaseDeDatos({
+        message:
+          '\nInvalid `prisma.estacion.findMany()` invocation:\n\nError querying the database: FATAL: (EAUTHQUERY) auth_query secret check timed out',
+      }),
+    ).toBe(true);
+  });
+
   it('reconoce una consulta cancelada por timeout o por saturación', () => {
     expect(esIndisponibilidadDeBaseDeDatos(consultaCancelada)).toBe(true);
     expect(

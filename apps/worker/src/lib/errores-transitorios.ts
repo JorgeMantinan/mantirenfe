@@ -52,6 +52,11 @@ const MENSAJES = [
   /connection terminated/i,
   /timeout of \d+ms exceeded/i,
   /\bETIMEDOUT\b|\bECONNRESET\b|\bECONNREFUSED\b|\bEPIPE\b|\bgetaddrinfo\b/i,
+  // El pooler de Supabase no puede validar su secreto cuando la instancia
+  // está cortada o saturada (medido el25/12/2026: "EAUTHQUERY auth_query
+  // secret check timed out"). El propio README lo documenta como fallo
+  // transitorio de madrugada.
+  /\bEAUTHQUERY\b|auth_query secret check timed out/i,
 ];
 
 interface ErrorConCodigo {
