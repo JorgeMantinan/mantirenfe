@@ -55,5 +55,6 @@ dump.rdb
 demo/logs/
 demo/.clave-auth.json
 
-# Volcado manual de tablas pequeñas de Supabase (scripts/_volcar.ts)
+# Volcado manual de tablas pequeï¿½as de Supabase (scripts/_volcar.ts)
 respaldos/
+.neon
