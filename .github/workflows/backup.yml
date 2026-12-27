@@ -24,9 +24,9 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    # pg_dump 17: el plan free de Supabase corre PostgreSQL 17; un pg_dump más
-    # antiguo (el del runner, v16) aborta con "server version mismatch".
-    container: postgres:17
+    # pg_dump 18: Neon corre PostgreSQL 18; un pg_dump 17 (el que usaba
+    # Supabase) aborta con "server version mismatch".
+    container: postgres:18
     steps:
       - name: Verificar secrets requeridos
         env:
