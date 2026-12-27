@@ -176,6 +176,19 @@ describe('trazaDesdeRuta (recorrido desde la estación de salida)', () => {
     expect(trazaDesdeRuta(ruta, { latitud: 43.5, longitud: -8.5 })).toEqual([]);
   });
 
+  it('una desviación de curva de hasta 0,2° sigue anclando en el tren (AVE sin shapes)', () => {
+    // Caso 03122: sin shapes el feed dibuja la recta entre paradas y el raíl
+    // real se curva; a 0,1° de margen el punto del tren salía fuera de la
+    // línea. Con 0,2° las dos mitades se siguen cortando en su posición.
+    const traza = trazaDesdeRuta(ruta, { latitud: 40.15, longitud: -3.15 });
+
+    expect(traza).toEqual([
+      [40.0, -3.0],
+      [40.1, -3.0],
+      [40.15, -3.15],
+    ]);
+  });
+
   it('sin paradas suficientes no hay línea que dibujar', () => {
     expect(trazaDesdeRuta([], { latitud: 40.0, longitud: -3.0 })).toEqual([]);
     expect(

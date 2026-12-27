@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from 'next-themes';
-import { CircleDot, Maximize2, Minimize2, RefreshCw, Search } from 'lucide-react';
+import { CircleDot, Eraser, Maximize2, Minimize2, RefreshCw, Search } from 'lucide-react';
 import type { PathOptions } from 'leaflet';
 import { useLocation } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -131,11 +131,18 @@ function segmentarPorHuecos(puntos: PuntoTraza[], maxMin = 30): PuntoTraza[][] {
 }
 
 /**
- * Margen (en grados ≈ 11 km) para dar por buena la posición de un tren como
- * «en su ruta»: cubre lo que la vía se aparta de las rectas entre estaciones
- * (curvas, cambios de vía) sin llegar a dibujar un rayo hacia otro sitio.
+ * Margen (en grados) para dar por buena la posición de un tren como «en su
+ * ruta»: cubre lo que la vía se aparta de las rectas entre estaciones (curvas,
+ * cambios de vía) sin llegar a dibujar un rayo hacia otro sitio.
+ *
+ * Medido en el caso del 03122 (AVE, sin shapes: se dibuja la recta entre
+ * paradas): su posición quedaba a 8 km (0,073°) del tramo recto
+ * Zaragoza→Guadalajara, y en los tramos más curvos esa desviación de la recta
+ * contra el raíl pasa de 0,1° — el punto del tren salía FUERA de sus líneas.
+ * 0,2° (~22 km) sigue descartando los rayos de verdad (un trip caducado suele
+ * estar cientos de km, no veinte).
  */
-const UMBRAL_TRAZA_RUTA_GRADOS = 0.1;
+const UMBRAL_TRAZA_RUTA_GRADOS = 0.2;
 
 /** Distancia² (en grados: basta para comparar) de un punto al segmento [a, b]. */
 function distancia2AlSegmento(
@@ -641,6 +648,9 @@ export function PaginaMapa() {
         return;
       }
       if (peticionTraza.current?.vehiculo === vehiculo) return; // ya está en vuelo
+      // Al elegir otro tren, la traza del anterior se oculta YA (no al cerrar
+      // su popup, que ya no borra nada: así se puede examinar con calma).
+      setTrazaVisible(false);
       peticionTraza.current?.control.abort();
       const control = new AbortController();
       peticionTraza.current = { vehiculo, control };
@@ -692,6 +702,23 @@ export function PaginaMapa() {
   );
 
   /**
+   * Borra del mapa todo lo dibujado por selección (ruta + traza grabada) y
+   * aborta lo que siga en vuelo. Las líneas se quedan al cerrar el popup,
+   * así que este es el único reset manual.
+   */
+  const limpiarTraza = useCallback(() => {
+    peticionTraza.current?.control.abort();
+    peticionTraza.current = null;
+    peticionRuta.current?.control.abort();
+    peticionRuta.current = null;
+    setRuta(null);
+    setTraza(null);
+    setTrazaVisible(false);
+    setCargandoTraza(false);
+    setCargandoRuta(false);
+  }, []);
+
+  /**
    * Descarga la ruta del tren que acaba de abrir su popup, con su número de
    * tren y posición para que el API pueda elegir la variante que de verdad
    * pasa por donde está (el feed publica el mismo servicio en varios tripIds).
@@ -701,6 +728,10 @@ export function PaginaMapa() {
       if (!tren.tripId) return;
       if (ruta?.para === tren.id) return;
       if (peticionRuta.current?.tripId === tren.tripId) return; // ya está en vuelo
+      // Las líneas del tren anterior se ocultan AL ELEGIR otro: aquí mismo,
+      // sin esperar a que llegue la ruta nueva (el popup del tren nuevo puede
+      // abrir antes de cerrar el viejo).
+      setRuta((prev) => (prev && prev.para !== tren.id ? null : prev));
       peticionRuta.current?.control.abort();
       const control = new AbortController();
       peticionRuta.current = { tripId: tren.tripId, control };
@@ -832,6 +863,15 @@ export function PaginaMapa() {
               {t('mapa.recorrido')}
             </Label>
           </div>
+          {/* Las líneas no se borran al cerrar el popup: este es el reset manual */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={limpiarTraza}
+            disabled={ruta === null && !trazaVisible}
+          >
+            <Eraser className="h-4 w-4" aria-hidden="true" /> {t('mapa.limpiarTraza')}
+          </Button>
           <Button variant="outline" size="sm" onClick={() => refrescar(true)} disabled={cargando}>
             <RefreshCw className={cargando ? 'animate-spin' : ''} aria-hidden="true" />{' '}
             {t('mapa.actualizar')}
@@ -873,6 +913,34 @@ export function PaginaMapa() {
               {t('mapa.redTitulo')}
             </CardTitle>
             <CardDescription>{t('mapa.redDatos')}</CardDescription>
+            {/* Guía de las líneas: qué es discontinuo, qué es sólido y dónde
+                está el tren. Siempre visible, también sin tren seleccionado. */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-0 w-6 border-t-2 border-dashed"
+                  style={{ borderColor: trazas.navegador.color ?? '#0f766e' }}
+                />
+                {t('mapa.leyendaHecho')}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-0 w-6 border-t-2"
+                  style={{ borderColor: PATH_RUTA.color ?? '#f59e0b' }}
+                />
+                {t('mapa.leyendaFalta')}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: PATH_TREN.fillColor ?? '#75258c' }}
+                />
+                {t('mapa.leyendaPosicion')}
+              </span>
+            </div>
           </div>
           <Button
             variant="outline"
@@ -937,19 +1005,19 @@ export function PaginaMapa() {
               {/* Ruta del tren seleccionado, partida en dos mitades que se
                   encuentran en el tren: lo recorrido (discontinuo, desde la
                   estación de salida) y lo que le queda (ámbar sólido, hasta el
-                  destino). Se pide al abrir el popup y se borra al cerrarlo:
-                  solo hay una ruta a la vez, así el mapa no se llena. Si el
-                  usuario pide además la traza grabada, el cálculo se aparta:
-                  un solo trazo a la vez (dos líneas del mismo tren encima se
-                  leían como dos rutas solapadas). */}
-              {!trazaVisible && trazoHecho.length >= 2 && (
+                  destino). Se pide al abrir el popup y se quedan dibujadas al
+                  cerrarlo: solo hay una ruta a la vez, así el mapa no se
+                  llena. Se pintan SIEMPRE (también con la traza grabada
+                  visible): así el punto de posición actual está siempre sobre
+                  el cruce de las dos líneas. */}
+              {trazoHecho.length >= 2 && (
                 <leaflet.Polyline
                   key={`hecho-${ruta?.para}`}
                   positions={trazoHecho}
                   pathOptions={trazas.navegador}
                 />
               )}
-              {!trazaVisible && trazoFalta.length >= 2 && (
+              {trazoFalta.length >= 2 && (
                 <leaflet.Polyline
                   key={`falta-${ruta?.para}`}
                   positions={trazoFalta}
@@ -981,31 +1049,13 @@ export function PaginaMapa() {
                   pathOptions={PATH_TREN}
                   eventHandlers={{
                     // Al abrir el popup se precarga su traza y se dibuja SU
-                    // recorrido; al cerrarlo desaparece (si no, ir de tren en
-                    // tren iría acumulando líneas hasta volver a la maraña).
+                    // recorrido. Cerrar el popup NO borra nada (las líneas se
+                    // quedan para poder examinarlas con calma): se ocultan al
+                    // elegir OTRO tren (cargarTraza/cargarRuta) o con el botón
+                    // «Limpiar trazas».
                     popupopen: () => {
                       cargarTraza(tren.id, tren.tripId, false);
                       cargarRuta(tren);
-                    },
-                    popupclose: () => {
-                      // Solo si el popup cerrado es el vigente: al cambiar de
-                      // tren, Leaflet puede abrir el nuevo antes de cerrar el
-                      // anterior y no habría que borrar la ruta recién pedida.
-                      const rutaEnVuelo = peticionRuta.current;
-                      if (rutaEnVuelo && rutaEnVuelo.tripId === tren.tripId) {
-                        rutaEnVuelo.control.abort();
-                        peticionRuta.current = null;
-                      }
-                      setRuta((prev) => (prev?.para === tren.id ? null : prev));
-                      const trazaEnVuelo = peticionTraza.current;
-                      if (trazaEnVuelo && trazaEnVuelo.vehiculo === tren.id) {
-                        trazaEnVuelo.control.abort();
-                        peticionTraza.current = null;
-                      }
-                      setTraza((prev) => (prev?.vehiculo === tren.id ? null : prev));
-                      setTrazaVisible(false);
-                      setCargandoTraza(false);
-                      setCargandoRuta(false);
                     },
                   }}
                 >
