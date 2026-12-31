@@ -35,7 +35,11 @@ export interface ExtremosTrip {
 
 /** Rango [desde, hasta) del mes pedido (o del mes en curso si no es válido). */
 export function rangoMes(mes?: string): { desde: Date; hasta: Date } {
-  if (mes && /^\d{4}-\d{2}$/.test(mes)) {
+  // typeof antes que la regex: Express entrega arrays si el parámetro viene
+  // repetido (?mes=2026-01&mes=2026-02) y un array pasaría el test() tras
+  // coerción pero reventaría después en slice/Number (type confusion,
+  // CodeQL alerts #15/#16).
+  if (typeof mes === 'string' && /^\d{4}-\d{2}$/.test(mes)) {
     const anio = Number(mes.slice(0, 4));
     const mesNum = Number(mes.slice(5, 7));
     return {

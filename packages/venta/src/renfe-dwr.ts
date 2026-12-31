@@ -6,6 +6,7 @@ import type {
 import { cruzarConexiones, type TramoHorario } from '@mantirenfe/shared-types';
 import { buscarEstaciones, getPrisma } from '@mantirenfe/database';
 import json5 from 'json5';
+import { randomBytes, randomInt } from 'node:crypto';
 // Caché con single-flight, compartida con el resto de fuentes (gtfs-rt)
 import { conCache, type EntradaCache } from './cache';
 import type { FuenteDatosTren } from './tipos';
@@ -48,13 +49,17 @@ function crearSearchId(): string {
   const posibles = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
   let resultado = '_';
   for (let i = 0; i < 4; i++) {
-    resultado += posibles[Math.floor(Math.random() * posibles.length)];
+    // crypto.randomInt en vez de Math.random: es un identificador de sesión
+    // que viaja a Renfe y no debe ser predecible (CodeQL #18/#19).
+    resultado += posibles[randomInt(posibles.length)];
   }
   return resultado;
 }
 
 function scriptSessionId(token: string): string {
-  return `${token}/${tokenify(Date.now())}-${tokenify(Math.floor(Math.random() * 1e16))}`;
+  // 6 bytes = 48 bits (dentro del máximo de readUIntBE): entropía real en
+  // vez de Math.random (CodeQL #19).
+  return `${token}/${tokenify(Date.now())}-${tokenify(randomBytes(6).readUIntBE(0, 6))}`;
 }
 
 function payloadGenerateId(batchId: number, searchId: string | null): string {
@@ -374,9 +379,16 @@ function extraerToken(respuesta: string): string {
 }
 
 export function extraerListaTrenes(respuesta: string): RespuestaLista {
-  const coincidencia = /r\.handleCallback\([^,]+,\s*[^,]+,\s*(\{[\s\S]*\})\);/.exec(respuesta);
-  if (!coincidencia?.[1]) throw new Error('No se pudo extraer el listado de trenes DWR');
-  const json = coincidencia[1].replace(/｜/g, '|');
+  // Extracción lineal con indexOf en vez de una regex con [\s\S]*: una
+  // respuesta manipulada podía forzar retroceso polinómico (CWE-1333,
+  // CodeQL alerta #14). Mismo resultado: desde la primera { tras el
+  // handleCallback hasta el cierre }); final del cuerpo DWR.
+  const inicio = respuesta.indexOf('r.handleCallback(');
+  const llave = inicio >= 0 ? respuesta.indexOf('{', inicio) : -1;
+  const cierre = respuesta.lastIndexOf('});');
+  const jsonBruto = llave >= 0 && cierre > llave ? respuesta.slice(llave, cierre + 1) : null;
+  if (!jsonBruto) throw new Error('No se pudo extraer el listado de trenes DWR');
+  const json = jsonBruto.replace(/｜/g, '|');
   return json5.parse(json) as RespuestaLista;
 }
 
