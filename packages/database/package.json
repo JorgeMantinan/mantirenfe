@@ -34,15 +34,15 @@
     "db:seguridad": "prisma db execute --file scripts/seguridad-rls.sql"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.20.8",
     "dotenv": "^16.6.1",
-    "prettier": "^3.3.0",
-    "prisma": "^5.18.0",
-    "tsx": "^4.19.0",
-    "typescript": "^5.4.0",
-    "vitest": "^2.1.0"
+    "prettier": "^3.10.3",
+    "prisma": "^5.22.0",
+    "tsx": "^4.23.18",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
   },
   "dependencies": {
-    "@prisma/client": "^5.18.0"
+    "@prisma/client": "^5.22.0"
   }
 }

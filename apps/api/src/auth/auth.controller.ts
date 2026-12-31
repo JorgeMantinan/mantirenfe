@@ -1,16 +1,30 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { preferenciasUsuarioSchema } from '@mantirenfe/shared-types';
+import { z } from 'zod';
 import { UsuarioActual, UsuarioRequest } from '../common/usuario-actual.decorator';
 import { AuthService } from './auth.service';
 
 /**
  * Mismos campos que el guardado completo pero TODOS opcionales: solo lo que el
- * cliente manda se aplica (`.partial()` quita también los defaults de zod, así
- * que un campo ausente ni siquiera aparece en el resultado del parseo).
- * Exportado para el test del parseo parcial.
+ * cliente manda se aplica. Ojo con zod4: `.partial()` ya NO vacía los
+ * `.default()` (rellenaría los ausentes y el PATCH pisaría preferencias que el
+ * cliente no envió), así que se quita el default campo a campo con
+ * `removeDefault()` — un campo ausente ni siquiera aparece en el resultado del
+ * parseo. Exportado para el test del parseo parcial.
  */
-export const preferenciasParcialSchema = preferenciasUsuarioSchema.partial();
+export const preferenciasParcialSchema = z.object({
+  notificacionesPush: preferenciasUsuarioSchema.shape.notificacionesPush.removeDefault().optional(),
+  notificacionesEmail: preferenciasUsuarioSchema.shape.notificacionesEmail
+    .removeDefault()
+    .optional(),
+  recordatorioSalida: preferenciasUsuarioSchema.shape.recordatorioSalida.removeDefault().optional(),
+  resumenViaje: preferenciasUsuarioSchema.shape.resumenViaje.removeDefault().optional(),
+  minutosRecordatorio: preferenciasUsuarioSchema.shape.minutosRecordatorio
+    .removeDefault()
+    .optional(),
+  tema: preferenciasUsuarioSchema.shape.tema.removeDefault().optional(),
+});
 
 @ApiTags('auth')
 @ApiBearerAuth()
