@@ -24,5 +24,14 @@ minimumReleaseAgeExclude:
   - expo-router@57.0.23
   - expo-notifications@57.0.21
 
+# Los plugins de config de Expo (p. ej. el de @react-native-community/
+# datetimepicker) hacen require('@expo/config-plugins') resolviendo hacia
+# arriba desde su sitio en node_modules/.pnpm, y el hoisting por defecto no
+# lo deja al alcance — el require moría con "Cannot find module" y caían
+# `expo config` y expo-doctor. Se ancla al node_modules raíz, que sí está en
+# esa ruta de resolución. (pnpm 11 lee estos ajustes del workspace, no de .npmrc)
+publicHoistPattern:
+  - '@expo/config-plugins'
+
 overrides:
   multer: ^2.5.0
