@@ -83,7 +83,7 @@ jobs:
       # (500 MB en planes free). Con backup semanal basta conservar 1 semana;
       # la copia histórica larga la aportan los backups diarios de Supabase.
       - name: Subir artefacto cifrado (retencion 7 dias)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ env.NOMBRE }}.gpg
           path: ${{ env.NOMBRE }}.gpg
