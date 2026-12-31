@@ -27,18 +27,22 @@ minimumReleaseAgeExclude:
 # Los plugins de config de Expo (p. ej. el de @react-native-community/
 # datetimepicker) hacen require('@expo/config-plugins') resolviendo hacia
 # arriba desde su sitio en node_modules/.pnpm, y el hoisting por defecto no
-# lo deja al alcance — el require moría con "Cannot find module" y caían
-# `expo config` y expo-doctor. Se ancla al node_modules raíz, que sí está en
-# esa ruta de resolución. (pnpm 11 lee estos ajustes del workspace, no de .npmrc)
+# lo deja al alcance â€” el require morÃ­a con "Cannot find module" y caÃ­an
+# `expo config` y expo-doctor. Se ancla al node_modules raÃ­z, que sÃ­ estÃ¡ en
+# esa ruta de resoluciÃ³n. (pnpm 11 lee estos ajustes del workspace, no de .npmrc)
 publicHoistPattern:
   - '@expo/config-plugins'
 
 overrides:
   multer: ^2.5.0
   # Avisos de `pnpm audit --prod` que los rangos de los padres no dejan
-  # arreglar: se fuerza la versión parcheada en todo el árbol (línea menor
-  # compatible en los cuatro casos — ver commit de auditoría DevSecOps).
+  # arreglar: se fuerza la versiÃ³n parcheada en todo el Ã¡rbol (lÃ­nea menor
+  # compatible en los cuatro casos â€” ver commit de auditorÃ­a DevSecOps).
   lodash: ^4.18.1
   js-yaml: ^4.3.3
   decode-uri-component: ^0.5.1
   body-parser: ^1.20.9
+  # Aviso aceptado (dev-only, sin ruta de ataque): tinypool crítico viene de
+  # la propia línea de vitest (declara ^1.1.1 y el fix solo existe en2.x) y
+  # tmp solo lo usa el CLI interactivo de NestJS. Forzarlos rompería el
+  # test-runner; se revisa cuando vitest actualice su línea.
