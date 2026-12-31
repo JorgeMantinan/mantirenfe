@@ -6,7 +6,7 @@ import type {
 import { cruzarConexiones, type TramoHorario } from '@mantirenfe/shared-types';
 import { buscarEstaciones, getPrisma } from '@mantirenfe/database';
 import json5 from 'json5';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 // Caché con single-flight, compartida con el resto de fuentes (gtfs-rt)
 import { conCache, type EntradaCache } from './cache';
 import type { FuenteDatosTren } from './tipos';
@@ -57,9 +57,14 @@ function crearSearchId(): string {
 }
 
 function scriptSessionId(token: string): string {
-  // 6 bytes = 48 bits (dentro del máximo de readUIntBE): entropía real en
-  // vez de Math.random (CodeQL #19).
-  return `${token}/${tokenify(Date.now())}-${tokenify(randomBytes(6).readUIntBE(0, 6))}`;
+  // Caracteres elegidos uno a uno con randomInt (rejection sampling, sin
+  // sesgo): codificar el número de crypto con divisiones sucesivas (tokenify)
+  // introduce sesgo — CodeQL js/biased-cryptographic-random, alerta #22.
+  let sufijo = '';
+  for (let i = 0; i < 8; i++) {
+    sufijo += CARACTERES_TOKEN[randomInt(CARACTERES_TOKEN.length)];
+  }
+  return `${token}/${tokenify(Date.now())}-${sufijo}`;
 }
 
 function payloadGenerateId(batchId: number, searchId: string | null): string {
