@@ -1,0 +1,7 @@
+# Reglas del baseline de OWASP ZAP.
+# Formato: NIVEL<TAB>id_regla<TAB>acción<TAB>descripción
+# Acciones: IGNORE (no reportar), WARN (reportar), FAIL (tira el run).
+#
+# Línea base vacía a propósito: la primera corrida (2026-12) se usa como
+# referencia y sus hallazgos esperados se añadirán aquí con IGNORE para que
+# solo salte lo nuevo.

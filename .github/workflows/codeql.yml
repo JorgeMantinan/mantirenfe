@@ -1,0 +1,44 @@
+# SAST: análisis estático con CodeQL (el motor de código de GitHub).
+# Gratuito para repos públicos. Busca inyecciones (SQL/command/XSS), rutas
+# de autenticación débiles, deserialización insegura y demás en el TS del
+# monorepo. Los hallazgos salen en la pestaña Security → Code scanning y
+# bloquean el run si aparece alguno nuevo en un PR.
+name: CodeQL (SAST)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '27 4 * * 1' # lunes, fuera de la ventana de backup (dom 03:00)
+
+# Permisos mínimos del token del workflow
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write # subir el SARIF a code scanning
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            # Sin build: el análisis de JS/TS funciona sobre el código fuente.
+            build-mode: none
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          category: '/language:${{ matrix.language }}'

@@ -1,0 +1,44 @@
+# DAST: análisis dinámico con OWASP ZAP contra el sitio EN PRODUCCIÓN.
+#
+# - baseline = barrido PASIVO (abre la web como un usuario y observa): no
+#   ataca, no envía payloads, así que es seguro contra el deploy real.
+#   Busca cabeceras ausentes, cookies sin flags, contenido mixto, errores
+#   filtrados, etc.
+# - Se ejecuta semanalmente y a demanda (workflow_dispatch). La primera
+#   corrida sirve de línea base: los hallazgos esperados se anotan en
+#   .zap/rules.tsv para que solo salte lo nuevo.
+name: DAST (OWASP ZAP)
+
+on:
+  schedule:
+    - cron: '51 4 * * 1' # lunes, fuera de la ventana de backup (dom 03:00)
+  workflow_dispatch:
+
+# Permisos mínimos del token del workflow
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Baseline (producción)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: ZAP baseline scan
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: 'https://mantirenfe.vercel.app'
+          rules_file_name: '.zap/rules.tsv'
+          # Sin issues de GitHub: el resultado vive en el log del run y en el
+          # artefacto de abajo (los runs programados no deben abrir issues).
+          allow_issue_writing: 'false'
+
+      - name: Subir informe ZAP
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: zap-baseline
+          path: '**/report*'
+          if-no-files-found: warn
+          retention-days: 30
