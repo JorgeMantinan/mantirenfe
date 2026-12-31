@@ -37,6 +37,10 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://mantirenfe:mantirenfe@postgres:5432/mantirenfe
+      # getPrisma() prefiere DATABASE_URL_APP sobre DATABASE_URL: sin este
+      # override, la env_file .env (que trae la URL de Neon) mandaría el
+      # tráfico del compose a la BD de PRODUCCIÓN en vez de este Postgres.
+      DATABASE_URL_APP: postgresql://mantirenfe:mantirenfe@postgres:5432/mantirenfe
       REDIS_URL: redis://redis:6379
       API_PORT: '3000'
       WEB_ORIGIN: http://localhost:8080
@@ -68,6 +72,9 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://mantirenfe:mantirenfe@postgres:5432/mantirenfe
+      # Mismo motivo que en api: getPrisma() prefiere DATABASE_URL_APP y la
+      # env_file traería la de Neon (producción) sin este override.
+      DATABASE_URL_APP: postgresql://mantirenfe:mantirenfe@postgres:5432/mantirenfe
       REDIS_URL: redis://redis:6379
     depends_on:
       postgres:
