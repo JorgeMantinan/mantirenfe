@@ -62,6 +62,9 @@ jobs:
             echo "::error::Faltan secrets ZAP_TEST_EMAIL/ZAP_TEST_PASSWORD (Settings > Secrets and variables > Actions)."
             exit 1
           fi
+          # El usuario 'zap' del contenedor debe poder crear su informe en el
+          # directorio montado (lo crea el runner).
+          chmod 777 .zap
           docker run --rm \
             -v "$PWD/.zap:/zap/wrk:rw" \
             -e ZAP_TEST_EMAIL -e ZAP_TEST_PASSWORD \
