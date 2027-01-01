@@ -1,45 +1,58 @@
 # ZAP Automation Framework — escaneo AUTENTICADO del área privada.
 #
-# Login: POST /api/auth/login (JSON) contra la BFF; ZAP lo hace con el
-# método "form" + loginRequestBody urlencoded — NestJS parsea ambos bodies
-# por defecto y el controlador solo lee email/password del body.
-# Verificación de sesión: la BFF responde {"ok":true} en JSON al loguear.
-#
-# Credenciales: cuenta de prueba de Supabase (NO una real), inyectadas desde
-# los secrets de GitHub como variables de entorno (jamás en el repo).
-# Barrido PASIVO sobre páginas autenticadas (sin payloads de ataque).
-environments:
-  - name: mantirenfe-autenticado
-    urls:
-      - https://mantirenfe.vercel.app
-    authentication:
-      method: form
-      parameters:
-        loginPageUrl: 'https://mantirenfe.vercel.app/api/auth/login'
-        loginRequestBody: 'email=%username%&password=%password%'
-      verification:
-        method: response
-        loggedInRegex: '\{ *"ok" *: *true'
-    users:
-      - name: test
-        credentials:
-          username: '${env.ZAP_TEST_EMAIL}'
-          password: '${env.ZAP_TEST_PASSWORD}'
+# Login: ZAP hace GET de la raíz (página real) y luego POST a
+# /api/auth/login con el cuerpo urlencoded — NestJS parsea json y urlencoded
+# por defecto y el controlador solo lee email/password. Las credenciales
+# llegan como variables de entorno desde los secrets de GitHub (jamás en el
+# repo); todos los parámetros admiten ${env.VAR}.
+# Sesión por cookie (la BFF devuelve Set-Cookie HttpOnly) y verificación por
+# la respuesta JSON {"ok":true} del login.
+env:
+  contexts:
+    - name: mantirenfe
+      urls:
+        - https://mantirenfe.vercel.app
+      includePaths:
+        - 'https://mantirenfe.vercel.app.*'
+      authentication:
+        method: form
+        parameters:
+          loginPageUrl: 'https://mantirenfe.vercel.app/'
+          loginRequestUrl: 'https://mantirenfe.vercel.app/api/auth/login'
+          loginRequestBody: 'email=${env.ZAP_TEST_EMAIL}&password=${env.ZAP_TEST_PASSWORD}'
+        verification:
+          method: response
+          loggedInRegex: '\{ *"ok" *: *true'
+      sessionManagement:
+        method: cookie
+      users:
+        - name: test
+          credentials:
+            username: '${env.ZAP_TEST_EMAIL}'
+            password: '${env.ZAP_TEST_PASSWORD}'
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
 
 jobs:
-  # El spider usa el usuario "test": todas las páginas que solo se ven con
-  # sesión (alertas, preferencias, detalle de alerta) quedan crawleadas.
+  # El spider usa el usuario "test": recorre las páginas que solo se ven con
+  # sesión (alertas, preferencias, detalle).
   - type: spider
     parameters:
-      context: mantirenfe-autenticado
+      context: mantirenfe
       user: test
       maxDuration: 6
       maxDepth: 12
 
-  # Informe markdown con las alertas pasivas del área autenticada.
+  # Espera a que terminen los escáneres pasivos antes de generar informe.
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+
   - type: report
     parameters:
-      template: markdown
+      template: modern
       reportDir: /zap/wrk
-      reportFile: zap-autenticado.md
+      reportFile: zap-autenticado.html
       displayReport: false
