@@ -42,6 +42,10 @@ overrides:
   js-yaml: ^4.3.3
   decode-uri-component: ^0.5.1
   body-parser: ^1.20.9
+  # qs: los fixes son del lado del parseo (query strings de clientes) y la
+  # línea6.x es estable — express lo fija a una versión menor y los avisos
+  # (DoS por array-limit/isBuffer) son de cara pública.
+  qs: ^6.16.3
   # Aviso aceptado (dev-only, sin ruta de ataque): tinypool crítico viene de
   # la propia línea de vitest (declara ^1.1.1 y el fix solo existe en2.x) y
   # tmp solo lo usa el CLI interactivo de NestJS. Forzarlos rompería el
