@@ -39,7 +39,7 @@
     "turbo": "^2.11.18",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.79.0",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@neon/config": "^1.20.2",
