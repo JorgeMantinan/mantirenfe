@@ -11,6 +11,7 @@ updates:
       - /apps/mobile
       - /packages/database
       - /packages/shared-types
+      - /packages/venta
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -19,6 +20,20 @@ updates:
       # build de shared-types: se sube cuando el toolchain lo soporte.
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']
+      # Gestionadas por Expo: react/react-native y compañía los fija el SDK
+      # (bundledNativeModules) y los valida expo-doctor en CI. Subirlas a
+      # pelo (p. ej. react-native0.86→0.89) rompe el typecheck del móvil y
+      # deja la app fuera de lo probado por Expo Go / prebuild. Se actualizan
+      # con `npx expo install --fix` tras un salto de SDK, no en PRs de
+      # Dependabot (PR #26 era exactamente esto).
+      - dependency-name: 'react'
+      - dependency-name: 'react-dom'
+      - dependency-name: 'react-native*'
+      - dependency-name: '@react-native-community/*'
+      - dependency-name: '@types/react'
+      - dependency-name: 'expo'
+      - dependency-name: 'expo-*'
+      - dependency-name: '@expo/*'
     groups:
       minors-patch:
         update-types:
