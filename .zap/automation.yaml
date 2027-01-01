@@ -19,7 +19,10 @@ env:
         parameters:
           loginPageUrl: 'https://mantirenfe.vercel.app/'
           loginRequestUrl: 'https://mantirenfe.vercel.app/api/auth/login'
-          loginRequestBody: 'email=${env.ZAP_TEST_EMAIL}&password=${env.ZAP_TEST_PASSWORD}'
+          # Variables de sistema: nombre plano (documentación oficial de AF,
+          # NO ${env.…} — ese prefijo busca una variable literal y daba
+          # "used but not specified", enviando credenciales literales).
+          loginRequestBody: 'email=${ZAP_TEST_EMAIL}&password=${ZAP_TEST_PASSWORD}'
         verification:
           method: response
           loggedInRegex: '\{ *"ok" *: *true'
@@ -28,8 +31,8 @@ env:
       users:
         - name: test
           credentials:
-            username: '${env.ZAP_TEST_EMAIL}'
-            password: '${env.ZAP_TEST_PASSWORD}'
+            username: '${ZAP_TEST_EMAIL}'
+            password: '${ZAP_TEST_PASSWORD}'
   parameters:
     failOnError: true
     failOnWarning: false

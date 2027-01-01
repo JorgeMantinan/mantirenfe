@@ -65,11 +65,20 @@ jobs:
           # El usuario 'zap' del contenedor debe poder crear su informe en el
           # directorio montado (lo crea el runner).
           chmod 777 .zap
+          # Exit2 = warnings del plan (no fallos): se acepta para que corra el
+          # humo-check; fallos (1) o errores distintos sí tira el job.
+          set +e
           docker run --rm \
             -v "$PWD/.zap:/zap/wrk:rw" \
             -e ZAP_TEST_EMAIL -e ZAP_TEST_PASSWORD \
             ghcr.io/zaproxy/zaproxy@sha256:fe2488fefce791fb4cb8588a19b0a3b055f50c66fb6fb729e0f91e3a2c9d88d8 \
             zap.sh -cmd -autorun /zap/wrk/automation.yaml
+          zap_rc=$?
+          set -e
+          if [ "$zap_rc" -ne 0 ] && [ "$zap_rc" -ne 2 ]; then
+            echo "::error::ZAP terminó con código $zap_rc (fallos del plan)."
+            exit "$zap_rc"
+          fi
           # Humo: si el login no funcionó, el spider no llega a ninguna página
           # privada — el informe no contendrá /alertas y el job falla.
           if ! grep -q 'alertas' .zap/zap-autenticado.html; then
