@@ -42,3 +42,44 @@ jobs:
           path: '**/report*'
           if-no-files-found: warn
           retention-days: 30
+
+  # Escaneo AUTENTICADO: inicia sesión con la cuenta de prueba (secrets) y
+  # barre el área privada (alertas, preferencias…) con el Automation Framework
+  # (.zap/automation.yaml). Pasivo: sin payloads de ataque.
+  autenticado:
+    name: Autenticado (área privada)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Escaneo con sesión (ZAP Automation Framework)
+        env:
+          ZAP_TEST_EMAIL: ${{ secrets.ZAP_TEST_EMAIL }}
+          ZAP_TEST_PASSWORD: ${{ secrets.ZAP_TEST_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ZAP_TEST_EMAIL" ] || [ -z "$ZAP_TEST_PASSWORD" ]; then
+            echo "::error::Faltan secrets ZAP_TEST_EMAIL/ZAP_TEST_PASSWORD (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          docker run --rm \
+            -v "$PWD/.zap:/zap/wrk:rw" \
+            -e ZAP_TEST_EMAIL -e ZAP_TEST_PASSWORD \
+            ghcr.io/zaproxy/zaproxy@sha256:fe2488fefce791fb4cb8588a19b0a3b055f50c66fb6fb729e0f91e3a2c9d88d8 \
+            zap.sh -cmd -autorun /zap/wrk/automation.yaml
+          # Humo: si el login no funcionó, el spider no llega a ninguna página
+          # privada — el informe no contendrá /alertas y el job falla.
+          if ! grep -q 'alertas' .zap/zap-autenticado.md; then
+            echo "::error::No se detectó el área autenticada en el informe: falló el login de prueba."
+            exit 1
+          fi
+          echo "Login verificado: el spider recorrió el área autenticada."
+
+      - name: Subir informe autenticado
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: zap-autenticado
+          path: '.zap/zap-autenticado.md'
+          if-no-files-found: warn
+          retention-days: 30

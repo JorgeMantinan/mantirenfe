@@ -38,3 +38,37 @@ Fuera de alcance:
 La autenticación la gestiona Supabase Auth (solo login); los datos de la
 aplicación viven en Neon. Un incidente de seguridad de estas dependencias
 seguiría el mismo procedimiento de reporte.
+
+## Criptografía y diseño seguro
+
+Inventario para los criterios de «conocimiento de diseño seguro» y
+«algoritmos criptográficos publicados»:
+
+- **Contraseñas**: nunca tocan la aplicación. Las gestiona **Supabase
+  Auth** (hash bcrypt en su esquema `auth`); la API solo intercambia
+  tokens.
+- **Sesión**: JWT **ES256** (curva NIST P-256,256 bits) emitido por
+  Supabase y verificado contra su `/.well-known/jwks.json` — sin
+  implementación criptográfica propia. Cookies de sesión con
+  `HttpOnly + SameSite=Lax` (+ `Secure` en producción) y validación del
+  valor contra inyección de atributos.
+- **Transporte**: TLS1.2+ en todos los extremos (Vercel, Render y Neon
+  terminan TLS con sus propios certificados y rotación).
+- **Aleatoriedad**: exclusivamente `node:crypto` (`randomInt`,
+  `randomBytes`) para identificadores de sesión — `Math.random` está
+  prohibido y CodeQL lo vigila en cada push.
+- **Entradas de usuario**: todos los endpoints validan con **zod**
+  (esquemas en `@mantirenfe/shared-types`) y aplican rate limiting
+  (`@nestjs/throttler`).
+- **SQL**: solo **Prisma** con consultas parametrizadas — no hay
+  concatenación de SQL en el código.
+- **Errores comunes cubiertos**: inyección (Prisma), XSS (respuestas
+  `application/json` + HttpOnly), CSRF (SameSite), fuerza bruta (Throttle),
+  dependencias vulnerables (auditoría `pnpm audit --prod` en CI con
+  umbral alto).
+
+## MFA
+
+Los colaboradores con acceso al repositorio deben tener **2FA activada**
+en GitHub (requisito del badge de mejores prácticas; lo permite la
+política de la organización de cuenta).

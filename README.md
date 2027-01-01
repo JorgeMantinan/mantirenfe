@@ -5,6 +5,7 @@
 [![CI](https://github.com/JorgeMantinan/mantirenfe/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JorgeMantinan/mantirenfe/actions/workflows/ci.yml)
 [![Vercel](https://img.shields.io/badge/Vercel-mantirenfe-000000?logo=vercel&logoColor=white)](https://mantirenfe.vercel.app)
 [![Render](https://img.shields.io/badge/Render-mantirenfe-46E3B7?logo=render&logoColor=white)](https://mantirenfe.onrender.com)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/JorgeMantinan/mantirenfe/badge)](https://securityscorecards.dev/viewer/?uri=github.com/JorgeMantinan/mantirenfe)
 
 Sistema de alertas sobre la red ferroviaria española: vigila disponibilidad de asientos, retrasos, supresiones e incidencias de trenes de Renfe (y comparativa multioperador con OUIGO) y avisa por notificación push o email cuando ocurre algo relevante en el tren o la ruta que te interesa. Caso de uso: se libera un asiento en el tren que querías y recibes el aviso a tiempo para cambiar de billete.
 
@@ -179,6 +180,16 @@ Dónde vive cada pieza y quién la despliega:
 - App móvil con EAS build listo, aún no publicada en tiendas.
 - OUIGO se importa solo si hay `NAP_API_KEY`; iryo no publica GTFS (no hay nada que configurar).
 - Pendientes declarados: alertas por vagón, filtros de bonos (estudiante, discapacidad), integración con servicios de viaje a destino.
+
+## Contribuir
+
+¡Las contribuciones son bienvenidas! Lee [`CONTRIBUTING.md`](CONTRIBUTING.md)
+para el flujo completo (rama → pull request → CI verde → revisión) y
+[`SECURITY.md`](SECURITY.md) para reportar problemas de seguridad por el
+canal privado. Los defects y mejoras se gestionan en
+[Issues](https://github.com/JorgeMantinan/mantirenfe/issues) y hay
+[Discussions](https://github.com/JorgeMantinan/mantirenfe/discussions)
+abiertas para dudas generales.
 
 ## Licencia
 

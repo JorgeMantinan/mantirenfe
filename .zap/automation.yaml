@@ -1,0 +1,45 @@
+# ZAP Automation Framework — escaneo AUTENTICADO del área privada.
+#
+# Login: POST /api/auth/login (JSON) contra la BFF; ZAP lo hace con el
+# método "form" + loginRequestBody urlencoded — NestJS parsea ambos bodies
+# por defecto y el controlador solo lee email/password del body.
+# Verificación de sesión: la BFF responde {"ok":true} en JSON al loguear.
+#
+# Credenciales: cuenta de prueba de Supabase (NO una real), inyectadas desde
+# los secrets de GitHub como variables de entorno (jamás en el repo).
+# Barrido PASIVO sobre páginas autenticadas (sin payloads de ataque).
+environments:
+  - name: mantirenfe-autenticado
+    urls:
+      - https://mantirenfe.vercel.app
+    authentication:
+      method: form
+      parameters:
+        loginPageUrl: 'https://mantirenfe.vercel.app/api/auth/login'
+        loginRequestBody: 'email=%username%&password=%password%'
+      verification:
+        method: response
+        loggedInRegex: '\{ *"ok" *: *true'
+    users:
+      - name: test
+        credentials:
+          username: '${env.ZAP_TEST_EMAIL}'
+          password: '${env.ZAP_TEST_PASSWORD}'
+
+jobs:
+  # El spider usa el usuario "test": todas las páginas que solo se ven con
+  # sesión (alertas, preferencias, detalle de alerta) quedan crawleadas.
+  - type: spider
+    parameters:
+      context: mantirenfe-autenticado
+      user: test
+      maxDuration: 6
+      maxDepth: 12
+
+  # Informe markdown con las alertas pasivas del área autenticada.
+  - type: report
+    parameters:
+      template: markdown
+      reportDir: /zap/wrk
+      reportFile: zap-autenticado.md
+      displayReport: false
