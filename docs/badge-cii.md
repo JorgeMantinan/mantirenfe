@@ -4,14 +4,19 @@ Cuestionario de67 criterios de bestpractices.dev. Esta hoja es la fuente de
 verdad para rellenar el formulario: respuesta + justificación lista para
 pegar. Actualizada:2027-01-01.
 
-> ## ⛔ BLOQUEO PREVIO: la licencia
+> ## Decisión tomada (2027-01-02): se MANTIENE PolyForm Noncommercial
 >
-> `floss_license` (MUST) exige una licencia **FLOSS/OSI**. El proyecto usa
-> **PolyForm Noncommercial1.0.0** (uso comercial prohibido) → **NO es FLOSS**
-> y el badge passing no se puede ganar de forma honesta sin cambiarla. Como
-> eres el único autor, puedes re licenciar cuando quieras (p. ej. MIT o
-> Apache-2.0). Decisión tuya: cambiar licencia ⇔ badge CII. Con licencia
-> FLOSS, `floss_license` y `floss_license_osi` pasan a Met automáticamente.
+> El autor eligió explícitamente **no permitir la comercialización** para que
+> nadie pueda revender el código ni presentarlo como propio. Esa intención es
+> incompatible con una licencia FLOSS/OSI → `floss_license` (MUST) y
+> `floss_license_osi` (SUGGESTED) quedan **Unmet — justificados**: «el
+> proyecto es no-comercial por diseño; el cuestionario passing aplica solo a
+> FLOSS». **El badge passing no se ganará** con esta licencia (y no debe
+> reportarse como cumplido).
+>
+> Aun así se puede **enviar el cuestionario**: quedará en _in progress_, que
+> OpenSSF Scorecard cuenta como +2 puntos en `CII-Best-Practices` (0→2). El
+> resto de respuestas de esta hoja sirven tal cual.
 
 Convención: **Met** = cumplido · **Met✓** = cumplido con justificación ·
 **Pendiente** = requiere acción previa.
@@ -111,6 +116,6 @@ Convención: **Met** = cumplido · **Met✓** = cumplido con justificación ·
 
 ## Acciones pendientes antes de enviar
 
-1. **⛔ Decisión de licencia** (bloquea5 y6): PolyForm NC → MIT/Apache-2.0 si quieres el badge.
+1. **Licencia**: resuelta — se mantiene PolyForm Noncommercial (ver decisión arriba). Los criterios5 y6 se responden **Unmet con justificación**.
 2. **⚠️ Tag `v0.1.0` + GitHub Release** (criterios18 y20): lo creo cuando digas — las notas irán con el CHANGELOG ya creado.
-3. Mientras no haya licencia FLOSS, se puede **enviar igualmente**: quedará en _in progress_ (Scorecard le da2 puntos) y passing al resolver la licencia.
+3. Enviar el cuestionario igualmente → estado _in progress_ (+2 en Scorecard); si algún día se quisiera _passing_, requeriría licencia FLOSS.
